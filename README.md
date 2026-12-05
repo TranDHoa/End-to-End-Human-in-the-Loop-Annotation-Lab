@@ -1,162 +1,438 @@
-# BDD100K Active Learning — Local Data Engineering
+# End-to-End Human-in-the-Loop Annotation Lab — BDD100K
 
-Python 3.10+ (3.11/3.12 recommended), Git, DVC. No server, Docker, SSH, S3, Google Drive or remote needed. The data owner runs this pipeline on Windows PowerShell or WSL2. Keep the original archives, `raw/`, `.work/`, `dataset/gt_labels/`, and `.dvc/cache/` private. DVC is version control, not an access-control system.
+Hướng dẫn sử dụng cho nhóm 5 thành viên. Dự án sử dụng GitHub để quản lý mã nguồn và phiên bản, DVC để quản lý dữ liệu, Google Drive for Desktop để đồng bộ dữ liệu giữa các máy. Không cần server riêng, Google Cloud, OAuth Client hoặc backend `dvc[gdrive]`.
 
-## 1. Taxonomy (confirmed)
+## 1. Thông tin dự án
 
-| ID | Name | BDD aliases |
+- GitHub: https://github.com/TranDHoa/End-to-End-Human-in-the-Loop-Annotation-Lab
+- Google Drive của nhóm: https://drive.google.com/drive/folders/1XFNF0XeK9Etuhw58vTPwlxjfh2veIuWb?usp=sharing
+- Phiên bản dữ liệu gốc: `data-v1.0.0`.
+- Commit dữ liệu gốc: `a455c6d55874c123ed9d9bb7532eef81a90ceb49`.
+- Môi trường đã sử dụng: Windows, PowerShell, Python 3.12.10, Git 2.56.0.windows.4, DVC 3.67.1.
+- Random seed: 42; kích thước ảnh: 1280 × 720; leakage audit: PASS (0% leakage phát hiện theo các tiêu chí đã kiểm tra; chưa xác minh được cấp video do không có sequence ID).
+
+### 1.1. Các tập dữ liệu
+
+| Tập | Số ảnh | Nhãn | Nơi lưu trữ |
+|---|---:|---|---|
+| `train_seed` | 2.000 | Chưa công bố GT | `base_storage` |
+| `val` | 1.000 | YOLO GT | `base_storage` |
+| `test` | 2.000 | YOLO GT | Riêng, do TV1 kiểm soát |
+| `pool` | 74.860 | Chưa công bố GT | `base_storage` |
+| **Tổng** | **79.860** | | |
+| `metadata` | — | Manifest, thống kê tổng hợp, cấu hình split | `base_storage` (bản gốc), `team_storage` (bản cập nhật AL) |
+| `gt_labels` | — | Nhãn gốc của seed và pool | Chỉ TV1 giữ |
+
+Trạng thái ghi nhận khi soạn hướng dẫn: GitHub đã nhận `main` và tag gốc; DVC đã push seed, val, metadata vào ổ Google Drive Desktop; pool đang được push (32% theo log cuối). TV1 phải xác nhận Drive đồng bộ hoàn tất và kiểm thử pull từ máy khác trước khi công bố tập tương ứng sẵn sàng. Bảng trên mô tả cấu hình đích, không khẳng định tất cả tập đã online.
+
+### 1.2. Taxonomy chung
+
+| ID | Tên class | Ý nghĩa |
 |---:|---|---|
-| 0 | car | car |
-| 1 | bus | bus |
-| 2 | truck | truck |
-| 3 | traffic sign | traffic sign |
-| 4 | traffic light | traffic light |
-| 5 | pedestrian | pedestrian, person |
+| 0 | car | Ô tô con |
+| 1 | bus | Xe buýt |
+| 2 | truck | Xe tải |
+| 3 | traffic sign | Biển báo giao thông |
+| 4 | traffic light | Đèn tín hiệu giao thông |
+| 5 | pedestrian | Người đi bộ |
 
-YOLO detection: `class_id x_center y_center width height`, normalized to [0,1]. Rider, motorcycle, bicycle and other classes are excluded, not merged. Images with explicit empty target labels remain valid negatives. Missing annotations are rejected. Do not mix old five-class outputs with these six-class outputs.
+Nguồn chuẩn: `config/classes.json`. BDD alias `person` được ánh xạ thành `pedestrian`. Không gộp rider, motorcycle, bicycle vào các class trên. Không dùng đầu ra 5 class cũ.
 
-## 2. Download
+Nhãn YOLO Detection: mỗi dòng có `class_id x_center y_center width height`, tọa độ chuẩn hóa trong [0,1]. Tên file nhãn phải trùng stem của ảnh JPG; ảnh âm tính đã QC có file TXT rỗng, không được thiếu file. Không ghi confidence vào nhãn YOLO dùng để train.
 
-- Portal: https://bdd-data.berkeley.edu/
-- Official list and archive checksums: https://github.com/bdd100k/bdd100k/blob/master/doc/source/download.rst
-- Officially referenced mirror: https://dl.cv.ethz.ch/bdd100k/data/
+## 2. Cài đặt một lần — tất cả thành viên
 
-Download 100K Images (5.3 GB per official documentation) and Detection 2020 Labels (53 MB). Use only 70k original train and 10k original val images, with their labels. Do not include official test images. If unavailable, use the original 2018 Labels package and document that choice; do not mix releases. Historically listed separate mirror URLs (availability not verified):
+### Bước 1 — Nhận quyền truy cập
 
-- https://dl.cv.ethz.ch/bdd100k/data/100k_images_train.zip
-- https://dl.cv.ethz.ch/bdd100k/data/100k_images_val.zip
-- https://dl.cv.ethz.ch/bdd100k/data/bdd100k_det_20_labels_trainval.zip
+TV1 mời tài khoản GitHub vào repo (khuyến nghị Private) và chia sẻ Drive qua Gmail cá nhân của từng thành viên:
 
-Check BDD100K terms before use/transfer. Download availability may vary. Check checksums against the official list only for matching archives (the combined image archive checksum is not the checksum of separate train/val archives). Keep 50–80 GB free as a conservative estimate; actual size varies. The 79,863 figure is a target, not a guaranteed count after quality filtering.
+- `dvc_base`: Viewer cho TV2–TV5, TV1 có quyền ghi.
+- `dvc_results`: Editor cho thành viên có nhiệm vụ xuất kết quả.
+- Không cấp Editor ở thư mục cha nếu muốn bảo vệ `dvc_base`. Không chia sẻ công khai.
 
-Arrange extracted files (move folders, not individual files if unnecessary):
+### Bước 2 — Cài Google Drive for Desktop
 
-```
-raw/images/100k/train/*.jpg
-raw/images/100k/val/*.jpg
-raw/labels/det_train.json
-raw/labels/det_val.json
-```
+Tải tại https://www.google.com/drive/download/ và đăng nhập bằng Gmail đã được cấp quyền. Có thể chọn Stream files. Nếu không thấy thư mục nhóm trong ổ Google Drive, vào Drive web → Shared with me → chọn thư mục được chia sẻ → Organize → Add shortcut → My Drive (nếu chỉ được chia sẻ từng thư mục con thì thêm shortcut cho từng thư mục).
 
-For 2018, substitute `bdd100k_labels_images_train.json` and `bdd100k_labels_images_val.json` in the commands. Per-image annotation directories also work (pass train and val JSON directories only). `downloads/` may contain archives and is Git-ignored.
-
-## 3. Install
-
-PowerShell, from project root:
+Mở File Explorer để xác định đường dẫn thực tế. Ví dụ trên máy TV1:
 
 ```powershell
+Test-Path "G:/My Drive/BDD100K/dvc_base"
+Test-Path "G:/My Drive/BDD100K/dvc_results"
+```
+
+Cả hai phải trả về `True`. Nếu không, kiểm tra tài khoản, quyền và đường dẫn. Ký tự ổ đĩa, tên My Drive và vị trí shortcut có thể khác nhau giữa các máy.
+
+### Bước 3 — Clone repository và cài môi trường
+
+Cài Git và Python 3.10+ (khuyến nghị 3.12). Mở PowerShell tại thư mục lưu project, **không đặt repo trong ổ Google Drive đồng bộ**.
+
+```powershell
+git clone https://github.com/TranDHoa/End-to-End-Human-in-the-Loop-Annotation-Lab.git
+cd End-to-End-Human-in-the-Loop-Annotation-Lab
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+python -m pip install "dvc==3.67.1"
 python --version
 git --version
 dvc --version
 ```
 
-WSL2 Ubuntu alternative (use a Linux-side project folder, e.g. `~/bdd100k_local`, not `/mnt/c` for intensive file I/O):
+Nếu PowerShell chặn activate, có thể chạy `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned` rồi kích hoạt lại, nếu chính sách máy cho phép. Hoặc gọi Python trực tiếp từ `.venv/Scripts/python.exe`.
 
-```bash
-sudo apt update && sudo apt install -y python3 python3-venv git unzip
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
+Repo đã được khởi tạo Git/DVC. Không chạy `git init`, `dvc init`, `setup_dvc.ps1` hoặc script 01–03 để tải dữ liệu. Các script đó dành cho TV1 xây dựng dữ liệu từ raw, không dành cho người nhận.
 
-Run Python commands from the root in either shell. Do not share one venv between Windows and Linux.
+### Bước 4 — Cấu hình hai DVC remote trên máy mình
 
-## 4. Clean and split
-
-```bash
-python scripts/01_validate_and_clean.py --images raw/images/100k/train raw/images/100k/val --annotations raw/labels/det_train.json raw/labels/det_val.json --workers 4
-```
-
-Inspect `.work/clean/summary.json`, `rejections.csv`, `unmatched_annotations.json` (private). Corrupt/missing/malformed annotations and exact duplicates are rejected; images normalized to JPEG 1280×720; pHash close images grouped later. Exact duplicate label conflicts require manual review. Original JSON records and derived labels stay private. No GPU required. If running out of memory, reduce workers; annotation JSON may still require substantial RAM.
-
-```bash
-python scripts/02_split_dataset.py --train-seed 2000 --val 1000 --test 2000 --pool 74863 --random-seed 42 --workers 4
-```
-
-Use the above strict quotas only if `accepted=79863`. Otherwise, after group approval, retain 2k/1k/2k and derive pool from actual valid count:
-
-```bash
-python scripts/02_split_dataset.py --train-seed 2000 --val 1000 --test 2000 --pool -1 --random-seed 42 --workers 4
-```
-
-Group-aware multi-label stratification balances presence and instance counts; it is heuristic, not exact equality per class. Near duplicate pHash groups and known sequence groups cannot cross splits. Use default copy mode; symlinks are not supported by the release gate. If exact quotas cannot be achieved without breaking groups, inspect/adjust quotas, do not break groups. Output paths must not already exist; archive old output before rebuilding. Optional `--sequence-map` to script 01 accepts CSV `filename,sequence_id`. Scene/timeofday are categories, not sequence IDs.
-
-```bash
-python scripts/03_check_leakage_and_stats.py --workers 4
-```
-
-Audit re-hashes files, validates GT and detects cross-split groups, then generates `dataset/metadata/{data_manifest.csv,class_distribution.csv,split.json}` and `data_report.md`. Review the actual report. Zero detected leakage is not proof of zero unknown video-level leakage. Keep `raw/` and `.work/clean/` for reproducibility and re-audit. Seed/pool have images only; their original and mapped labels are in `gt_labels/`. Metadata contains aggregate class distribution, not per-image GT counts.
-
-## 5. Local Git + DVC
-
-PowerShell:
+Chạy ở thư mục gốc repo (nơi có `.git`, `.dvc`, `README.md`). Thay đường dẫn nếu khác máy TV1:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/setup_dvc.ps1
+dvc remote add --local -f base_storage "G:/My Drive/BDD100K/dvc_base"
+dvc remote add --local -f team_storage "G:/My Drive/BDD100K/dvc_results"
+dvc remote modify --local base_storage verify true
+dvc remote modify --local team_storage verify true
+dvc remote list
+git check-ignore .dvc/config.local
 ```
 
-WSL2:
+Kết quả mong đợi có `base_storage` và `team_storage`; `config.local` được Git ignore. Không đặt remote mặc định. Mọi lệnh push/pull phải chỉ rõ `-r` và target `.dvc`.
 
-```bash
-bash scripts/setup_dvc.sh
+- `base_storage`: dữ liệu gốc đã phát hành; TV2–TV5 chỉ pull.
+- `team_storage`: kết quả từng thành viên, dữ liệu train đã QC và metadata cập nhật.
+
+DVC lưu file theo hash; không mở/sửa/đổi tên các file hash trên Drive. Khi pull, DVC tự phục hồi tên ảnh và thư mục.
+
+## 3. Tải dữ liệu theo vai trò
+
+Trước khi tải, xác nhận TV1 đã thông báo Drive đồng bộ xong. Làm việc từ branch `main` mới nhất (lưu các thay đổi đang làm trước khi chuyển branch):
+
+```powershell
+git switch main
+git pull --ff-only origin main
 ```
 
-The setup script re-audits, initializes Git and DVC, and independently runs `dvc add dataset/<name>` for each of train_seed, val, test, pool, gt_labels, metadata. It creates pointers and caches contents locally. This is enough for versioning on this machine. No remote or push required. Review `dvc status`. Then:
+### Thành viên 2 — Pre-label và guideline
 
-```bash
-git add .
+```powershell
+dvc pull -r base_storage dataset/train_seed.dvc dataset/val.dvc -j 2
+```
+
+Ở phiên bản ban đầu, tải metadata:
+
+```powershell
+dvc pull -r base_storage dataset/metadata.dvc -j 2
+```
+
+Nhận 2.000 ảnh seed chưa công bố GT và 1.000 ảnh val. Sử dụng hai mô hình đã thống nhất, ánh xạ class về ID 0–5, viết guideline, xuất YOLO pre-label và JSON prediction cho TV3. Val chỉ dùng calibration/đánh giá phát triển, không trộn vào train seed.
+
+### Thành viên 3 — CVAT và QC
+
+```powershell
+dvc pull -r base_storage dataset/train_seed.dvc -j 2
+```
+
+Sau khi TV2 đã công bố kết quả và PR được merge:
+
+```powershell
+git pull --ff-only origin main
+dvc pull -r team_storage artifacts/prelabel/round_0.dvc -j 2
+```
+
+Import ảnh và pre-label vào CVAT, kiểm tra nhãn sai lớp, thiếu/thừa đối tượng, bbox lỏng/chặt, xuất nhãn YOLO đã QC, CVAT export và báo cáo. Giữ đúng tên ảnh. Một ảnh đã duyệt phải có một file TXT, kể cả ảnh không có đối tượng mục tiêu.
+
+### Thành viên 4 — Training và đánh giá
+
+```powershell
+dvc pull -r base_storage dataset/val.dvc -j 2
+```
+
+Sau khi TV1 phát hành seed đã QC (`al-round-00`):
+
+```powershell
+git pull --ff-only origin main
+dvc pull -r team_storage dataset/round_0.dvc -j 2
+```
+
+Train trên `dataset/round_0/images` và `dataset/round_0/labels`, validation trên `dataset/val/`. Khi có round mới, tải thêm từng round và train trên hợp của các round đã QC, mỗi ảnh chỉ xuất hiện một lần. Lưu checkpoint `.pt`, cấu hình train, seed, metrics Precision/Recall/mAP và báo cáo. Không tính mAP thực tế trên pool chưa có nhãn độc lập.
+
+Test do TV1 cung cấp riêng hoặc cấu hình một remote đánh giá riêng khi được cấp quyền. Không dùng test để chọn checkpoint, tune hyperparameter hoặc lựa chọn hard cases.
+
+### Thành viên 5 — Hard Case Mining
+
+```powershell
+dvc pull -r base_storage dataset/pool.dvc -j 2
+# Metadata phiên bản gốc (trước khi có round AL đã QC)
+dvc pull -r base_storage dataset/metadata.dvc -j 2
+```
+
+Sau khi TV4 công bố model:
+
+```powershell
+git pull --ff-only origin main
+dvc pull -r team_storage artifacts/models/round_0.dvc -j 2
+```
+
+Dùng checkpoint đã công bố chạy inference trên pool, chọn ảnh khó theo thuật toán của nhóm. Chỉ chọn ảnh có `active_split == pool`, `label_status == unlabeled` trong manifest mới nhất. Chọn toàn bộ ảnh còn khả dụng cùng `group_id` để tránh phá nhóm leakage; thống nhất ngân sách ảnh trước QC. Không lấy test hoặc đọc GT gốc để chấm điểm lựa chọn ảnh.
+
+**Metadata từ `al-round-00` trở đi:** sau khi TV1 phát hành round mới và cập nhật main, TV2–TV5 dùng lệnh sau để tải metadata mới nhất thay cho lệnh `base_storage` phía trên:
+
+```powershell
+git pull --ff-only origin main
+dvc pull -r team_storage dataset/metadata.dvc -j 2
+```
+
+`base_storage` giữ nguyên metadata bản gốc; pointer `dataset/metadata.dvc` trên main sẽ đổi theo round. Nếu cần tái lập bản gốc, checkout tag `data-v1.0.0` trong workspace sạch và pull metadata từ `base_storage`.
+
+### Kiểm tra sau khi tải
+
+Ví dụ với seed:
+
+```powershell
+(Get-ChildItem dataset/train_seed/images -File -Filter *.jpg).Count
+dvc status dataset/train_seed.dvc
+```
+
+Kết quả: 2.000 ảnh và dữ liệu không thay đổi. Với val: 1.000; pool: 74.860. Chỉ kiểm tra target đã tải; không cần tải toàn bộ repo để `dvc status` toàn project sạch. Không chạy `dvc add` hoặc `dvc commit` để che lỗi hash của dữ liệu đầu vào.
+
+## 4. Quy ước kết quả và branch
+
+Dùng `artifacts/` làm thư mục phát hành kết quả qua DVC. Đây là quy ước mới thay cho `outputs/` vì `.gitignore` và `scripts/preflight_dvc.py --staged` hiện chặn toàn bộ `outputs/`. Có thể dùng `outputs/` cho file tạm, nhưng chuyển/copy kết quả cần bàn giao sang `artifacts/`. Không ignore cả thư mục `artifacts/`; DVC sẽ tạo ignore riêng cho thư mục dữ liệu được track.
+
+| Thành viên | Branch ví dụ vòng 0 | Thư mục phát hành |
+|---|---|---|
+| TV1 | `main` (hoặc branch release rồi PR) | `dataset/round_0`, `dataset/metadata` |
+| TV2 | `tv2-prelabel-r0` | `artifacts/prelabel/round_0` |
+| TV3 | `tv3-qc-r0` | `artifacts/qc/round_0` |
+| TV4 | `tv4-training-r0` | `artifacts/models/round_0` |
+| TV5 | `tv5-hardcases-r1` | `artifacts/hardcases/round_1` |
+
+Cấu trúc đầu ra thống nhất (tên report có thể điều chỉnh, các thư mục nhãn/checkpoint và selection CSV giữ thống nhất):
+
+```text
+artifacts/
+├── prelabel/round_0/
+│   ├── labels/                 # YOLO TXT theo tên ảnh
+│   ├── predictions.json
+│   ├── guideline.md
+│   └── prelabel_report.md
+├── qc/round_0/
+│   ├── labels/                 # YOLO TXT đã QC, một file/ảnh
+│   ├── cvat_export.zip
+│   └── qc_report.md
+├── models/round_0/
+│   ├── best.pt
+│   ├── metrics.json
+│   └── training_report.md
+└── hardcases/round_1/
+    ├── selected_images.csv     # cột image_id, tên JPG gốc
+    ├── scores.csv
+    └── mining_report.md
+```
+
+Mỗi gói nên ghi phiên bản dataset/round đầu vào, model sử dụng, cấu hình, người thực hiện và số lượng ảnh. Không đưa GT riêng, test, token, credential vào gói kết quả dùng chung. Các file nằm trong gói DVC được tải qua DVC, không phải Git trực tiếp.
+
+## 5. Cách push và pull kết quả — áp dụng cho mọi thành viên
+
+Ví dụ TV2 ở vòng 0. Thực hiện trước khi làm việc, tại repo gốc:
+
+```powershell
+git switch main
+git pull --ff-only origin main
+git switch -c tv2-prelabel-r0
+New-Item -ItemType Directory -Force artifacts/prelabel/round_0
+```
+
+Thực hiện pre-label, lưu đủ kết quả vào thư mục trên. Sau khi kiểm tra:
+
+```powershell
+dvc add artifacts/prelabel/round_0
+dvc push -r team_storage artifacts/prelabel/round_0.dvc -j 2
+dvc status -c -r team_storage artifacts/prelabel/round_0.dvc
+```
+
+Kiểm tra Google Drive Desktop đã đồng bộ hoàn toàn lên cloud. `dvc push` hoặc `dvc status -c` thành công chỉ chứng minh dữ liệu ở filesystem remote trên máy này, chưa chứng minh mọi máy đã nhìn thấy dữ liệu. Không công bố pointer khi Drive vẫn đang đồng bộ.
+
+Sau khi đồng bộ xong:
+
+```powershell
+git add artifacts/prelabel/round_0.dvc artifacts/prelabel/.gitignore
+# Thêm mã nguồn của mình bằng đường dẫn cụ thể nếu có.
 python scripts/preflight_dvc.py --staged
+if ($LASTEXITCODE -ne 0) { throw "Staged-file guard failed" }
 git diff --cached --stat
-git commit -m "data: release BDD100K local base"
-git tag -a data-v1.0.0 -m "Audited six-class base dataset"
+git commit -m "prelabel: complete round 0"
+git push -u origin tv2-prelabel-r0
 ```
 
-If Git requests identity, configure your actual name/email locally. Check `git status` and `git log --oneline`. Git tracks code and pointers, never the heavy files. `.gitignore` is not protection against force-add; always run staged guard. If GitHub is desired, push only commits and tags; DVC objects are not included. Sharing Git alone does not enable `dvc pull` on a different machine.
+Tạo Pull Request từ `tv2-prelabel-r0` vào `main`, TV1 hoặc người review kiểm tra trước khi merge. Nếu branch đã tồn tại, dùng `git switch <branch>` thay cho `git switch -c <branch>`.
 
-To restore from an existing local cache (first commit any changes you wish to retain):
-
-```bash
-git checkout data-v1.0.0
-dvc checkout dataset/train_seed.dvc dataset/val.dvc dataset/metadata.dvc
-```
-
-Do not delete `.dvc/cache/` or run `dvc gc` blindly. For optional offline backup to an external disk, configure a local filesystem remote (not a server). Example PowerShell: `dvc remote add --local -f local_backup E:/bdd_dvc_private_backup`; WSL: `dvc remote add --local -f local_backup /mnt/e/bdd_dvc_private_backup`. Make sure directory exists and disk is accessible. `dvc push -r local_backup` copies tracked data (including GT) to private backup; NEVER distribute this backup. You may skip this completely. A backup on the same disk does not protect against disk failure.
-
-## 6. Offline handover
-
-No shared server means other machines cannot pull from your local cache automatically. Transfer only the needed folder(s) via USB/external disk or another approved means; also give them code and matching pointer files/tag. Do not send raw, staging, private GT, entire repo cache, or the official label archives. For a DVC-based offline transfer to a separate disk directory, configure e.g. `dvc remote add --local -f handover E:/bdd_member2` and `dvc push -r handover dataset/train_seed.dvc dataset/val.dvc dataset/metadata.dvc`. On recipient's machine, clone/copy the code, checkout the matching tag, add the same remote name with their actual disk path, then `dvc pull -r handover dataset/train_seed.dvc dataset/val.dvc dataset/metadata.dvc`. Use a separate empty handover directory per role, not the private backup; never use an unqualified push/pull for handover. If simply copying folders, recipient can check `dvc status`; use targeted remote transfer if they also need cache-backed restoration. Do not run `dvc commit` on changed data because that may update the expected release pointers.
-
-| Role | Data |
-|---|---|
-| M2 pre-label | train_seed, val, metadata; later selected pool batch only |
-| M3 QC | selected images and prelabels, taxonomy; returns reviewed labels |
-| M4 train | round_0, later round_1...round_k, val; test only for final evaluation |
-| M5 hard cases | pool, metadata, model from M4; use active_split=pool, not test |
-| M1 only | raw, .work, gt_labels, private cache/backup |
-
-`gt_labels.dvc` pointer is not data, and no local access control is implied. BDD100K publicly available source labels mean this is a workflow blind-label protocol, not a guarantee against deliberate external lookup. Keep test fixed and do not tune with it. Use val for development; true performance on unlabeled pool cannot be computed without independent labels.
-
-## 7. Optional Active Learning round update (after QC)
-
-M1 does not run pre-label, CVAT, training or hard-case selection. Receive reviewed YOLO labels and CSV with `image_id` (canonical JPG filename). One `.txt` per selected image, including explicit empty file for a reviewed negative. To generate round 0 selection on PowerShell:
+Người nhận (TV3) sau khi PR merge:
 
 ```powershell
+git switch main
+git pull --ff-only origin main
+dvc pull -r team_storage artifacts/prelabel/round_0.dvc -j 2
+dvc status artifacts/prelabel/round_0.dvc
+```
+
+### Lệnh tương ứng cho các thành viên khác
+
+Mỗi thành viên thực hiện cùng quy trình: tạo branch từ main mới nhất trước khi làm, tạo gói thật, DVC add/push, xác nhận Drive sync, Git add pointer và `.gitignore` cùng thư mục, chạy staged guard, commit, push branch và PR.
+
+| Vai trò | DVC add | DVC push/pull target (`team_storage`) |
+|---|---|---|
+| TV3 | `dvc add artifacts/qc/round_0` | `artifacts/qc/round_0.dvc` |
+| TV4 | `dvc add artifacts/models/round_0` | `artifacts/models/round_0.dvc` |
+| TV5 | `dvc add artifacts/hardcases/round_1` | `artifacts/hardcases/round_1.dvc` |
+
+Ví dụ lệnh TV3 sau khi QC (đã ở branch `tv3-qc-r0`):
+
+```powershell
+dvc add artifacts/qc/round_0
+dvc push -r team_storage artifacts/qc/round_0.dvc -j 2
+# Kiểm tra Drive đã sync xong rồi mới tiếp tục.
+git add artifacts/qc/round_0.dvc artifacts/qc/.gitignore
+python scripts/preflight_dvc.py --staged
+if ($LASTEXITCODE -ne 0) { throw "Staged-file guard failed" }
+git diff --cached --stat
+git commit -m "qc: complete round 0"
+git push -u origin tv3-qc-r0
+```
+
+TV4 và TV5 thay đường dẫn, branch và commit message tương ứng. Nếu gói đã phát hành cần sửa, thống nhất với TV1 và tạo commit/PR mới; không ghi đè hoặc di chuyển tag phát hành cũ.
+
+## 6. Vòng lặp Active Learning — TV1 phát hành dataset mới
+
+```text
+TV1: Dataset gốc (data-v1.0.0)
+  → TV2: Pre-label seed
+  → TV3: CVAT / QC
+  → TV1: Đóng gói seed đã QC (al-round-00)
+  → TV4: Train / đánh giá trên val
+  → TV5: Mining từ pool → selected_images.csv
+  → TV2: Pre-label batch được chọn
+  → TV3: QC batch mới
+  → TV1: Phát hành al-round-01, cập nhật metadata
+  → TV4: Retrain trên tất cả round đã QC → lặp lại
+```
+
+### 6.1. Round 0: seed đã QC
+
+Chỉ TV1 chạy script 04. Sau khi PR của TV3 đã merge, đồng bộ main và nhận gói QC:
+
+```powershell
+git switch main
+git pull --ff-only origin main
+dvc pull -r team_storage artifacts/qc/round_0.dvc -j 2
+New-Item -ItemType Directory -Force .work
 Import-Csv dataset/metadata/data_manifest.csv | Where-Object { $_.base_split -eq 'train_seed' } | Select-Object image_id | Export-Csv .work/selected_seed.csv -NoTypeInformation -Encoding UTF8
-python scripts/04_update_al_round.py --round 0 --selected .work/selected_seed.csv --labels outputs/seed_reviewed/labels
+python scripts/04_update_al_round.py --round 0 --selected .work/selected_seed.csv --labels artifacts/qc/round_0/labels
 ```
 
-Later, use selection CSV from M5 plus QC-approved labels from M3:
+Script kiểm tra seed đầy đủ, nhãn YOLO hợp lệ, hash ảnh và cập nhật manifest. Không tiếp tục nếu script báo lỗi. Sau khi thành công:
 
-```bash
-python scripts/04_update_al_round.py --round 1 --selected .work/selected_round1.csv --labels outputs/round1_reviewed/labels
+```powershell
+dvc add dataset/round_0 dataset/metadata
+dvc push -r team_storage dataset/round_0.dvc dataset/metadata.dvc -j 2
+# Xác nhận Drive Desktop đồng bộ xong.
+git add dataset/round_0.dvc dataset/metadata.dvc dataset/.gitignore
+python scripts/preflight_dvc.py --staged
+if ($LASTEXITCODE -ne 0) { throw "Staged-file guard failed" }
+git diff --cached --stat
+git commit -m "data: release AL round 0"
+git tag -a al-round-00 -m "Reviewed seed dataset"
+git push origin main
+git push origin al-round-00
 ```
 
-Round 0 includes all seed; round 1+ must come from current logical pool, and must include whole leakage groups. `pool/` remains physically immutable; use metadata `active_split` to determine remaining pool. Each round is a delta; M4 trains on the union of all reviewed rounds. Commands generated in `.work/release_round_1.txt` (or round 0 equivalent): add round and metadata to DVC, stage pointers, guard, commit, tag. No remote required. Re-audit base with `--audit-only` after rounds; never overwrite AL metadata by regenerating base report. Single writer only.
+Nếu main có bảo vệ branch, thực hiện commit qua branch release và PR, tạo tag trên commit đã merge. Không chạy lại lệnh `dvc add`/script 04 nếu round đã tồn tại.
 
-## 8. Test and completion
+### 6.2. Round 1 và các vòng tiếp theo
 
-`python -m unittest discover -s tests -v` runs synthetic tests. Real data counts, runtime, Windows/WSL DVC behavior and permissions must be validated on your own machine. Final handover: report, manifest, distribution, split config, Git tag, six DVC pointers and selected data packages. Do not report target counts as measured results.
+TV5 xuất `artifacts/hardcases/round_1/selected_images.csv`:
+
+```csv
+image_id
+example-0001.jpg
+example-0002.jpg
+```
+
+Tên trên chỉ là ví dụ; dùng tên ảnh thật từ manifest. TV1 kiểm tra selection, tạo batch ảnh từ pool để TV2/TV3 xử lý (chỉ batch đã chọn, không kèm GT). Hai thành viên xuất `artifacts/prelabel/round_1` và `artifacts/qc/round_1` như vòng 0.
+
+Ví dụ TV1 sau khi đã nhận đủ QC và selection:
+
+```powershell
+git pull --ff-only origin main
+dvc pull -r team_storage artifacts/hardcases/round_1.dvc artifacts/qc/round_1.dvc -j 2
+python scripts/04_update_al_round.py --round 1 --selected artifacts/hardcases/round_1/selected_images.csv --labels artifacts/qc/round_1/labels
+dvc add dataset/round_1 dataset/metadata
+dvc push -r team_storage dataset/round_1.dvc dataset/metadata.dvc -j 2
+# Sau khi Drive đồng bộ xong:
+git add dataset/round_1.dvc dataset/metadata.dvc dataset/.gitignore
+python scripts/preflight_dvc.py --staged
+if ($LASTEXITCODE -ne 0) { throw "Staged-file guard failed" }
+git diff --cached --stat
+git commit -m "data: release AL round 1"
+git tag -a al-round-01 -m "Reviewed hard cases round 1"
+git push origin main
+git push origin al-round-01
+```
+
+Đảm bảo bộ nhãn QC chứa chính xác một TXT cho mỗi ảnh đã chọn và không chứa file thừa. Script yêu cầu các round liên tục và chọn đủ nhóm `group_id` còn khả dụng. Các round là delta (batch mới), không phải toàn bộ train. `dataset/pool/` không bị xóa ảnh vật lý; manifest `active_split` xác định pool còn lại. Chỉ TV1 chỉnh sửa metadata. Không chạy lại script 03 ở chế độ sinh metadata sau khi có round; nếu cần audit base dùng `--audit-only` trên máy TV1 có đủ dữ liệu gốc.
+
+## 7. TV1 — Kiểm tra phát hành và quản lý nguồn
+
+TV1 là người duy nhất quản lý raw, ground truth, base data và tag chính thức. Kiểm tra dung lượng Google Drive, điều khoản sử dụng và quyền chia sẻ BDD100K trước khi phát hành.
+
+Kiểm tra base remote sau khi pool push xong:
+
+```powershell
+dvc status -c -r base_storage dataset/train_seed.dvc dataset/val.dvc dataset/pool.dvc dataset/metadata.dvc
+```
+
+Lệnh trên áp dụng khi metadata pointer vẫn là bản gốc. Sau khi có round, kiểm tra metadata mới với `team_storage`. Kiểm tra trạng thái Google Drive Desktop và yêu cầu ít nhất một thành viên clone/pull seed từ máy riêng, kiểm số ảnh và hash trước khi công bố hoàn thành bàn giao. Kiểm thử pull pool trên máy TV5. Đừng dùng cache có sẵn làm bằng chứng pull từ cloud.
+
+Các script nguồn và báo cáo:
+
+| File | Nhiệm vụ |
+|---|---|
+| `scripts/01_validate_and_clean.py` | Kiểm tra và làm sạch ảnh, mapping YOLO |
+| `scripts/02_split_dataset.py` | Chia 4 tập, nhóm ảnh gần trùng |
+| `scripts/03_check_leakage_and_stats.py` | Audit, thống kê, báo cáo |
+| `scripts/04_update_al_round.py` | Cập nhật round sau QC |
+| `scripts/setup_dvc.ps1` / `.sh` | Khởi tạo base DVC trên máy TV1 |
+| `scripts/preflight_dvc.py --staged` | Kiểm tra file trước commit |
+| `data_report.md` | Báo cáo chất lượng dữ liệu thực tế |
+
+Nguồn BDD100K: https://bdd-data.berkeley.edu/ ; danh sách archive/checksum: https://github.com/bdd100k/bdd100k/blob/master/doc/source/download.rst. TV1 lưu nguồn tải, checksum, phiên bản annotation, quyền sử dụng và nhật ký làm sạch. Không cần tải lại hoặc chạy lại pipeline khi chỉ tham gia nhóm. Nếu tái dựng base từ đầu, dùng README chuẩn bị dữ liệu cũ hoặc `--help` của script, kiểm tra quota theo số ảnh hợp lệ thực tế (79.860 ở bản hiện tại), audit lại và phát hành phiên bản mới thay vì ghi đè bản gốc.
+
+## 8. Quy tắc bảo mật và xử lý lỗi
+
+- Không đưa `raw/`, `.work/`, `.dvc/cache/`, `.dvc/config.local`, `dataset/gt_labels/`, nhãn test, thông tin xác thực lên kho dùng chung. File pointer `.dvc` không chứa toàn bộ dữ liệu; Git ignore không ngăn force-add, vì vậy kiểm tra staged files trước commit. BDD100K có nhãn công khai từ nguồn gốc; nhóm phải tuân thủ quy định blind-label, không tra GT seed/pool.
+- Không chạy `dvc push` hoặc `dvc pull` không chỉ rõ target và remote. Không chạy `dvc gc --cloud`, không xóa file hash, không xóa cache của mình nếu cần khôi phục phiên bản.
+- Không chỉnh sửa base data, val, test; không cho nhiều thành viên push cùng remote đồng thời. Thống nhất thứ tự bàn giao. Google Drive Desktop là cơ chế đồng bộ filesystem trung gian, không phải DVC Google Drive API chính thức; có thể bị chậm, quota hoặc xung đột đồng bộ.
+- Không dùng `git push --force` lên main; không tự merge thay đổi metadata của TV1. Nếu có lỗi hash, thiếu file hay xung đột Drive, dừng bàn giao và báo TV1; không dùng `dvc add` để hợp thức hóa dữ liệu lỗi.
+
+| Lỗi | Cách xử lý |
+|---|---|
+| `Not inside a DVC repo` | `cd` vào thư mục repo, kiểm tra `git rev-parse --show-toplevel` và `Test-Path .dvc` |
+| `Test-Path` trả về False | Kiểm tra đường dẫn thực tế, quyền chia sẻ, shortcut và Drive Desktop đang chạy |
+| Không tìm thấy remote | Chạy lại cấu hình remote `--local` ở mục 2 |
+| Missing cache / failed to pull | Kiểm tra đúng remote/phiên bản, quyền, trạng thái Drive cloud; người gửi push lại target thiếu nếu cần |
+| `dvc status` báo không có dữ liệu | Kiểm tra file `.dvc` và `.gitignore`; không dùng wildcard chặn cả dataset/artifacts; hỏi TV1 nếu chưa rõ |
+| `git pull --ff-only` thất bại | Có lịch sử phân kỳ; giữ thay đổi, báo người phụ trách Git, không force |
+| Drive hết dung lượng | Dừng upload, kiểm tra quota; không xóa dữ liệu remote tùy tiện |
+
+## 9. Checklist thành viên trước khi bàn giao
+
+- [ ] Dữ liệu đầu vào đúng phiên bản/round, đúng 6 class.
+- [ ] Kiểm tra kết quả và báo cáo theo nhiệm vụ.
+- [ ] `dvc add` đúng thư mục `artifacts/` của mình.
+- [ ] `dvc push -r team_storage` đúng target.
+- [ ] Drive Desktop báo đồng bộ hoàn tất, không có lỗi.
+- [ ] Kiểm tra Git staged guard và không có dữ liệu nặng hoặc bí mật trong Git.
+- [ ] Git push branch và tạo PR vào main.
+- [ ] Người nhận pull và kiểm tra dữ liệu thành công.
+
+**Tóm tắt:** GitHub lưu code và pointer; Drive lưu dữ liệu theo hash; mỗi máy có DVC cache riêng. Khi nhận: `git pull` → `dvc pull`. Khi gửi: `dvc add` → `dvc push` → xác nhận Drive sync → `git commit` → `git push` → PR.
