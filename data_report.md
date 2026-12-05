@@ -280,19 +280,35 @@ Không sử dụng server lưu trữ, SSH, S3 hoặc dịch vụ cloud trong gia
 | `dataset/gt_labels/` | `gt_labels.dvc` | Nhãn gốc được lưu riêng |
 | `dataset/metadata/` | `metadata.dvc` | Manifest và thống kê dữ liệu |
 
-### 5.3. Thông tin phiên bản
+### 5.3. Thông tin phiên bản dữ liệu
 
 | Hạng mục | Thông tin |
 |---|---|
-| Phiên bản dữ liệu dự kiến | `data-v1.0.0` |
-| Tổng số ảnh | 79.860 |
+| Phiên bản dữ liệu | `data-v1.0.0` |
+| Tổng số ảnh hợp lệ | 79.860 |
 | Số class | 6 |
 | Random seed | 42 |
-| Leakage audit | PASS |
-| Git commit hash | [Bổ sung sau khi commit] |
-| Git tag | [Xác nhận sau khi tạo tag] |
-| Trạng thái DVC | [Bổ sung sau khi chạy dvc status] |
+| Leakage Audit | PASS |
+| Tỷ lệ leakage phát hiện được | 0,00% |
+| Git branch | `main` |
+| Git commit hash của bản phát hành | `a455c6d55874c123ed9d9bb7532eef81a90ceb49` |
+| Git tag | `data-v1.0.0` |
+| Python | 3.12.10 |
+| Git | 2.56.0.windows.4 |
+| DVC | 3.67.1 |
+| Hệ điều hành | Windows |
+| Môi trường phát triển | Visual Studio Code, PowerShell, Python Virtual Environment |
 | Phương thức lưu trữ | Local DVC Cache |
+| Trạng thái Git | Working tree clean |
+| Trạng thái DVC | Data and pipelines are up to date |
+
+Quá trình quản lý phiên bản dữ liệu bằng Git kết hợp DVC đã được thực hiện thành công trên máy cá nhân. Sáu thư mục dữ liệu được quản lý độc lập thông qua các file tham chiếu `.dvc`.
+
+Phiên bản `data-v1.0.0` đánh dấu bộ dữ liệu ban đầu gồm 79.860 ảnh hợp lệ, đã được làm sạch, chuẩn hóa taxonomy, phân chia bằng thuật toán Multi-label Group Stratified Split và kiểm tra Data Leakage.
+
+Kết quả kiểm tra Git và DVC xác nhận mã nguồn đã được commit và dữ liệu không có thay đổi so với phiên bản được quản lý tại thời điểm kiểm tra.
+
+Bộ dữ liệu đã hoàn thành các bước kiểm tra kỹ thuật và quản lý phiên bản, sẵn sàng bàn giao sau khi hoàn tất xác minh nguồn dữ liệu và phê duyệt nội bộ.
 
 ## 6. Danh sách sản phẩm đầu ra
 
