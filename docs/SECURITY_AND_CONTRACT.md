@@ -1,0 +1,8 @@
+# Local data contract
+
+- Taxonomy: six classes in config/classes.json; use exactly those IDs throughout QC, evaluation and training. YOLO bounding box, five columns (not five classes).
+- Source: BDD100K train and val only, same annotation release. Preserve source archive/checksum privately. Record the actual accepted count, not target count. Keep explicit negatives, reject missing annotation.
+- Immutable base: train_seed, val, test, pool. Seed/pool images only; original JSON and YOLO GT separate in gt_labels. Never use test for selection or tuning. Class distributions are aggregate only. Sequence IDs when known; scene/timeofday are categorical. Zero detected leakage does not establish absence of all possible leakage.
+- DVC: each base folder independently tracked, local cache only by default. Round deltas and metadata separately tracked. Git code and pointers only; preflight staged check, no force-add. Preserve cache; optional private backup to external disk. No server.
+- Privacy: same-account local access is not isolation. Never distribute raw, .work, gt_labels, private cache or private backup. Role-specific removable-disk transfer only, after confirming permitted usage. A dedicated local handover DVC directory contains only targeted objects. Public BDD annotations are externally obtainable; blind labeling is a protocol, not absolute secrecy.
+- One data owner updates the manifest. Each round must use QC-approved YOLO labels, all required selection group members, one label file per image, including explicit empty negatives. Keep test and val immutable. Round 0 all seed, later rounds pool only, active_split distinguishes available pool. Training uses union of reviewed round deltas.

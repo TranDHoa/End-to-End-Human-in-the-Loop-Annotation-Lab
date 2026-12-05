@@ -1,0 +1,6 @@
+outs:
+- md5: ac72255008a53457c9ce4c0bb340f19d.dir
+  size: 302323949
+  nfiles: 2000
+  hash: md5
+  path: train_seed

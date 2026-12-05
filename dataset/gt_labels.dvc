@@ -1,0 +1,6 @@
+outs:
+- md5: 2ccec7662cc5582565f8909ad9cf7e05.dir
+  size: 1087081936
+  nfiles: 153720
+  hash: md5
+  path: gt_labels

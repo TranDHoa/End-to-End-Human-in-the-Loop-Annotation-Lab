@@ -1,0 +1,6 @@
+outs:
+- md5: 0064ff86df0d5602d588bbf1961f25a6.dir
+  size: 11368766233
+  nfiles: 74860
+  hash: md5
+  path: pool

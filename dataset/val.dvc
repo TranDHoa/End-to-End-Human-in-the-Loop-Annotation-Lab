@@ -1,0 +1,6 @@
+outs:
+- md5: 9dacf3a21b5114099d5f2737798576a3.dir
+  size: 152207943
+  nfiles: 2000
+  hash: md5
+  path: val

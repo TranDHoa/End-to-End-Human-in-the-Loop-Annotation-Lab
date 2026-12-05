@@ -1,0 +1,7 @@
+/train_seed/
+/val/
+/test/
+/pool/
+/gt_labels/
+/metadata/
+/round_*/

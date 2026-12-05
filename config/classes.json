@@ -1,0 +1,42 @@
+{
+  "status": "CONFIRMED",
+  "classes": [
+    {
+      "name": "car",
+      "aliases": [
+        "car"
+      ]
+    },
+    {
+      "name": "bus",
+      "aliases": [
+        "bus"
+      ]
+    },
+    {
+      "name": "truck",
+      "aliases": [
+        "truck"
+      ]
+    },
+    {
+      "name": "traffic sign",
+      "aliases": [
+        "traffic sign"
+      ]
+    },
+    {
+      "name": "traffic light",
+      "aliases": [
+        "traffic light"
+      ]
+    },
+    {
+      "name": "pedestrian",
+      "aliases": [
+        "pedestrian",
+        "person"
+      ]
+    }
+  ]
+}
