@@ -1,0 +1,8 @@
+[
+  {"name": "car",           "color": "#2ecc40", "type": "rectangle", "attributes": []},
+  {"name": "bus",           "color": "#ff9f1a", "type": "rectangle", "attributes": []},
+  {"name": "truck",         "color": "#e03131", "type": "rectangle", "attributes": []},
+  {"name": "traffic sign",  "color": "#1c7ed6", "type": "rectangle", "attributes": []},
+  {"name": "traffic light", "color": "#e64ce6", "type": "rectangle", "attributes": []},
+  {"name": "pedestrian",    "color": "#f2e500", "type": "rectangle", "attributes": []}
+]

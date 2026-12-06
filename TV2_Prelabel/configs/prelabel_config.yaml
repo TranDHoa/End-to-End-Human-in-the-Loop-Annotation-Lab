@@ -1,0 +1,15 @@
+# M50 - cấu hình pre-label vòng 0. Chạy: python prelabel.py --config prelabel_config.yaml --manifest ... --images-dir ... --out ...
+# Khoá trùng tên tuỳ chọn dòng lệnh (dùng dấu gạch dưới). Dòng lệnh luôn ghi đè file này.
+models: [yolo26n.pt, rtdetr-l.pt]   # mô hình đầu tiên là primary (nháp cho CVAT)
+round: 0
+limit: 500
+imgsz: 1280              # chọn theo val: recall cao hơn 640 ở mọi class
+device: cpu
+conf_raw: 0.05           # ngưỡng lưu dự đoán thô (cho merge, hard case)
+conf_draft: 0.2          # ngưỡng nháp đưa vào CVAT
+conf_cls: "4=0.15"       # ngưỡng riêng: traffic light (id 4) thấp hơn vì sót nhiều
+rider_policy: drop       # xoá pedestrian của người đi xe (GT BDD không có rider trong 6 class)
+dedupe_iou: 0.6          # car/bus/truck chồng nhau -> giữ box conf cao nhất
+hood_y: 1.0              # 1.0 = tắt; đặt 0.93 nếu kiểm chứng trên val thấy có lợi
+# Ánh xạ COCO id -> M50 id (thứ tự class cố định theo data.yaml)
+coco2m50: {2: 0, 5: 1, 7: 2, 11: 3, 9: 4, 0: 5}   # car, bus, truck, stop sign, traffic light, person
