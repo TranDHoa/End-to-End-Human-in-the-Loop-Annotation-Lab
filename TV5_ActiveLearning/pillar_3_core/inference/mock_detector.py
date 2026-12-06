@@ -1,22 +1,20 @@
 """Mock backend: deterministic pseudo-detections without a trained model.
 
-Used by the test fixture (Pillar 1) and by the offline demo. Two modes:
+Used by the test fixture (Pillar 1) and by the offline demo. The boxes are
+derived deterministically from the image content, so the pipeline can run on
+any image folder.
 
-``prelabel``
-    Read the pseudo-detections that Pillar 1 wrote to
-    ``<root>/prelabel/prelabel_predictions.csv``.
+Every box carries a full class-probability vector, so margin and entropy
+sampling behave exactly as with a real model.
 
-``synthetic``
-    Derive boxes deterministically from the image content (colour blobs) so
-    that the pipeline can run on any image folder without a pre-label file.
-
-Both modes produce a full class-probability vector per box, so margin and
-entropy sampling behave exactly as with a real model.
+This backend stands in for the **TV4 checkpoint**, never for the TV2
+pre-label: the pre-label file is not a scoring input of Module 5 (see
+``TV5-SPEC-input.md`` §0). The invariant is pinned by
+``tests/test_module5.py::TestArchitectureInvariants``.
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import random
 import zlib
 from pathlib import Path
@@ -32,37 +30,17 @@ class MockDetector(Detector):
     name = "mock"
 
     def __init__(self, model_id: str, *, root: Path | None = None,
-                 mode: str = "synthetic", prelabel_path: Path | None = None,
                  n_classes: int = len(CLASS_NAMES), seed: int = 42,
                  conf_thresh: float = 0.05, iou_thresh: float = 0.5) -> None:
         super().__init__(model_id, 640, conf_thresh, iou_thresh, "cpu")
         self.root = Path(root) if root else None
-        self.mode = mode
-        self.prelabel_path = prelabel_path
         self.n_classes = n_classes
         self.seed = seed
-        self._table: dict[str, list[dict[str, Any]]] = {}
-        if self.prelabel_path and Path(self.prelabel_path).is_file():
-            self._load_table(Path(self.prelabel_path))
-
-    def _load_table(self, path: Path) -> None:
-        from ...shared.io_utils import read_csv
-
-        for row in read_csv(path):
-            try:
-                boxes = json.loads(row.get("boxes", "[]"))
-            except json.JSONDecodeError:
-                continue
-            self._table[str(row.get("image_id", "")).casefold()] = boxes
 
     def predict(self, image_path: Path) -> ImagePrediction:
         key = Path(image_path).name.casefold()
         prediction = ImagePrediction(image_id=key, model_id=self.model_id)
-        raw_boxes: list[dict[str, Any]] = []
-        if self.mode == "prelabel" and key in self._table:
-            raw_boxes = self._table[key]
-        else:
-            raw_boxes = self._synthesise(image_path)
+        raw_boxes = self._synthesise(image_path)
         for item in raw_boxes:
             probs = [float(p) for p in item.get("probs", [])]
             if len(probs) < self.n_classes:

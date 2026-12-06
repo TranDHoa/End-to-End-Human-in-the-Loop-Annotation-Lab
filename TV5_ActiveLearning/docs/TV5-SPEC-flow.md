@@ -63,6 +63,7 @@ End-to-End-Human-in-the-Loop-Annotation-Lab/
     │   ├── types.py                       # ALRequest, RunResult, Box, SampleMeta, ScoreSignals
     │   ├── config.py                      # loader + validate YAML
     │   ├── io_utils.py                    # CSV/JSON atomic, hash, percentile
+    │   ├── hashing.py                     # md5/pixel_md5/phash — công thức GIỐNG TV1
     │   └── paths.py                       # nguồn sự thật duy nhất về đường dẫn
     ├── pillar_0_entrypoint/               # TẦNG 0 — nhận lệnh chạy
     │   └── entrypoint.py                  #   build_request / run / run_from_payload / main
@@ -174,13 +175,22 @@ Các mục 1, 2, 3, 4 chưa có code hoàn chỉnh. Tầng này **mô phỏng** 
 | `<root>/metadata/data_manifest.csv` | **đúng 17 cột** production | TV1 |
 | `<root>/metadata/split.json` | `base_total`, `taxonomy_sha256`, `rounds[]`, `audit.status="PASS"` | TV1 |
 | `<root>/metadata/class_distribution.csv` | phân bố class giả | TV1 |
-| `<root>/prelabel/prelabel_predictions.csv` | box + **vector xác suất đầy đủ** | TV2 (pre-label) |
+| `<root>/prelabel/prelabel_predictions.csv` | box + **vector xác suất đầy đủ** | TV2 (pre-label) — **chỉ để giả lập, KHÔNG được TV5 đọc** |
 
 ### Quy tắc
 - **Deterministic**: cùng `seed` ⇒ byte-for-byte giống nhau.
 - `sequence_id` **rỗng 100%** — giữ đúng thực tế BDD100K (xem `Docs/TV5-Active-Learning-kien-truc.html` §7.6).
 - Có `multi_image_groups` nhóm nhiều ảnh để test ràng buộc leakage của script 04.
 - Phân bố class hiếm mô phỏng pool BDD100K (`bus` 12.8%, `pedestrian` 31.7%...).
+- **Hash dùng công thức thật của TV1.** `md5`, `pixel_md5`, `phash` được tính
+  bởi `shared/hashing.py` — cùng thuật toán, cùng công thức với
+  `scripts/common.py` của TV1 — nên manifest giả **verify được bằng chính code
+  kiểm toán của TV1**. Xem `TV5-SPEC-input.md` §6.1 để biết chi tiết món nào
+  thật, món nào là giá trị ảo.
+- **File pre-label không được nối vào đường chấm điểm.** Điểm số của TV5 đến từ
+  checkpoint TV4 chạy trực tiếp trên pool. Xem `TV5-SPEC-input.md` §0 để hiểu
+  lý do; bất biến này được test ở
+  `tests/test_module5.py::TestArchitectureInvariants`.
 
 ---
 

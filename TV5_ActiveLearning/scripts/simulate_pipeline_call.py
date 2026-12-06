@@ -5,7 +5,7 @@ Stages 1-4 of the M50 loop are not finished yet, so this script plays the
 role of the orchestrator:
 
 1. it builds the request that the pipeline/app would build (current round,
-   budget, model of the previous round, output directory);
+   budget, the model TV4 just produced, output directory);
 2. it writes the request as JSON, so the same payload can be replayed with
    ``run_module5.py --payload ...``;
 3. it calls Pillar 0 exactly like the real caller would.

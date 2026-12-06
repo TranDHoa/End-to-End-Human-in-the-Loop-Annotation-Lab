@@ -13,7 +13,7 @@ round: 1
 seed: 42
 
 models:
-  # Primary detector: the model produced by TV4 for the previous round.
+  # Primary detector: the model that TV4 just produced in this round.
   primary:
     path: artifacts/models/round_0/best.pt
     id: yolo26n-bdd100k-r0

@@ -7,14 +7,50 @@ Run with::
 """
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from PIL import Image
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+def _load_tv1_hashing() -> dict | None:
+    """Load TV1's own hashing helpers as the reference implementation.
+
+    TV5 ships its own copy (``shared/hashing.py``) so it stays standalone, but
+    the two must agree exactly. TV1's ``scripts/common.py`` is the ground
+    truth, so the test imports it directly.
+    """
+    common = PROJECT_ROOT / "scripts" / "common.py"
+    if not common.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("_tv1_common", common)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # TV1 exposes the pixel hash through ``image_hashes``; recover the pure
+    # function so the test can call it on an already-decoded image.
+    def pixel_md5(rgb) -> str:
+        import hashlib as _hashlib
+        digest = _hashlib.md5(usedforsecurity=False)
+        digest.update(f"{rgb.width}x{rgb.height}:RGB:".encode())
+        digest.update(rgb.tobytes())
+        return digest.hexdigest()
+
+    return {
+        "file_md5": module.file_md5,
+        "pixel_md5": pixel_md5,
+        "perceptual_hash": module.perceptual_hash,
+    }
 
 from TV5_ActiveLearning.pillar_0_entrypoint import build_request, run  # noqa: E402
 from TV5_ActiveLearning.pillar_1_input_factory.factory import generate_mock_dataset  # noqa: E402
@@ -333,6 +369,231 @@ class TestEndToEnd(unittest.TestCase):
                 expected = sum(weights[s] * z_by_signal[s][i] for s in weights) / total_weight
                 self.assertAlmostEqual(expected, float(scores[i]["score"]), places=5,
                                        msg=f"score / {scores[i]['image_id']}")
+
+
+class TestMockFidelityToTV1(unittest.TestCase):
+    """The mock manifest must be verifiable by TV1's own hashing code.
+
+    TV1 (``scripts/03_check_leakage_and_stats.py``) recomputes the hashes it
+    publishes. If Pillar 1 invented its own formula, the hand-off would break
+    at the last step, so the mock is pinned against TV1's implementation.
+    """
+
+    def test_mock_manifest_hashes_match_tv1_formula(self) -> None:
+        from TV5_ActiveLearning.pillar_1_input_factory.factory import generate_mock_dataset
+        from TV5_ActiveLearning.shared.io_utils import read_csv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mock"
+            generate_mock_dataset(root, n_images=12, seed_size=2, val_size=2,
+                                  test_size=2, pool_size=6, seed=5)
+            rows = read_csv(root / "metadata" / "data_manifest.csv")
+            self.assertTrue(rows)
+
+            tv1 = _load_tv1_hashing()
+            if tv1 is None:
+                self.skipTest("TV1 scripts/common.py not available")
+
+            for row in rows:
+                path = root / row["base_split"] / "images" / row["image_id"]
+                with Image.open(path) as image:
+                    image.load()
+                    rgb = image.convert("RGB")
+                    self.assertEqual(row["md5"], tv1["file_md5"](path),
+                                     msg=f"md5 mismatch for {row['image_id']}")
+                    self.assertEqual(row["pixel_md5"], tv1["pixel_md5"](rgb),
+                                     msg=f"pixel_md5 mismatch for {row['image_id']}")
+                    self.assertEqual(row["phash"], tv1["perceptual_hash"](rgb),
+                                     msg=f"phash mismatch for {row['image_id']}")
+                    self.assertEqual(int(row["width"]), rgb.width)
+                    self.assertEqual(int(row["height"]), rgb.height)
+
+    def test_mock_group_id_matches_tv1_formula(self) -> None:
+        from TV5_ActiveLearning.pillar_1_input_factory.factory import generate_mock_dataset
+        from TV5_ActiveLearning.shared.io_utils import read_csv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mock"
+            generate_mock_dataset(root, n_images=12, seed_size=2, val_size=2,
+                                  test_size=2, pool_size=6, seed=5,
+                                  multi_image_groups=2)
+            rows = read_csv(root / "metadata" / "data_manifest.csv")
+            members: dict[str, list[str]] = {}
+            for row in rows:
+                members.setdefault(row["group_id"], []).append(row["image_id"])
+            multi = {g: m for g, m in members.items() if len(m) > 1}
+            self.assertTrue(multi, "expected at least one multi-image leakage group")
+            for gid, names in multi.items():
+                payload = "\n".join(sorted(names))
+                expected = hashlib.sha256(payload.encode()).hexdigest()[:24]
+                self.assertEqual(gid, expected)
+
+    def test_mock_split_json_has_every_tv1_key(self) -> None:
+        from TV5_ActiveLearning.pillar_1_input_factory.factory import generate_mock_dataset
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mock"
+            generate_mock_dataset(root, n_images=12, seed_size=2, val_size=2,
+                                  test_size=2, pool_size=6, seed=5)
+            split = json.loads((root / "metadata" / "split.json").read_text(encoding="utf-8"))
+            for key in ("schema_version", "classes", "base_total", "active_pool_count",
+                        "rounds", "audit", "slices", "quotas", "random_seed",
+                        "phash_threshold", "group_count", "multi_image_groups",
+                        "max_group_size", "taxonomy_sha256"):
+                self.assertIn(key, split, msg=f"split.json missing {key}")
+            for key in ("status", "cross_split_groups", "affected_images",
+                        "detected_leakage_pct", "group_plan_mismatches",
+                        "sequence_coverage_pct", "checks", "limitations"):
+                self.assertIn(key, split["audit"], msg=f"split.json audit missing {key}")
+
+
+class TestArchitectureInvariants(unittest.TestCase):
+    """Pin the architectural invariant of Module 5.
+
+    TV5 scores the pool with the model that **TV4 trained in the previous
+    round**. The TV2 pre-label file is NOT a scoring input: TV2 pre-labels
+    the train seed for the humans to correct, and it covers only that seed,
+    not the 74.860 pool images TV5 has to rank.
+
+    If a future change made TV5 read the pre-label file, the module would
+    silently stop measuring the difficulty *for the current model* - which is
+    the whole point of Active Learning. These tests fail loudly if that
+    happens.
+    """
+
+    def _run_with_mock_dataset(self, root: Path, dataset) -> str:
+        from TV5_ActiveLearning.shared.config import load_al_config
+
+        config = load_al_config(
+            DEFAULT_AL_CONFIG,
+            DEFAULT_DATASETS_CONFIG,
+            overrides={"dataset_id": "mock_v1"},
+        )
+        config.dataset.root = str(dataset.root)
+        config.dataset.manifest = dataset.manifest_path.relative_to(dataset.root).as_posix()
+        config.output_dir = str(root / "out")
+        config.budget.k = 10
+        config.primary.framework = "mock"
+        config.secondary.framework = "mock"
+
+        from TV5_ActiveLearning.pillar_3_core.pipeline import run_round
+        from TV5_ActiveLearning.shared.types import ALRequest
+
+        result = run_round(config, ALRequest(dataset_id="mock_v1"))
+        self.assertTrue(result.ok, result.errors)
+        from TV5_ActiveLearning.shared.io_utils import read_csv
+
+        rows = read_csv(Path(result.scores_file))
+        return "\n".join(
+            "|".join(f"{k}={row[k]}" for k in sorted(row)) for row in rows
+        )
+
+    def test_prelabel_file_does_not_influence_scoring(self) -> None:
+        """Mutating or deleting the TV2 pre-label must not change the scores."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = generate_mock_dataset(root / "mock", n_images=60, seed=3,
+                                             seed_size=10, val_size=10, test_size=10,
+                                             multi_image_groups=2)
+            baseline = self._run_with_mock_dataset(root, dataset)
+
+            # (a) destroy the pre-label content
+            prelabel = dataset.root / "prelabel" / "prelabel_predictions.csv"
+            self.assertTrue(prelabel.is_file(), "the mock must provide a pre-label file")
+            prelabel.write_text(
+                "image_id,model_id,boxes\n"
+                "mock_pool_00000.jpg,mutated,[{\"cls\":0,\"probs\":[1,0,0,0,0,0],"
+                "\"conf\":1.0,\"xyxy\":[0,0,10,10]}]\n",
+                encoding="utf-8",
+            )
+            mutated = self._run_with_mock_dataset(root, dataset)
+            self.assertEqual(baseline, mutated,
+                             "the pre-label file must not influence the scoring")
+
+            # (b) remove it entirely
+            prelabel.unlink()
+            removed = self._run_with_mock_dataset(root, dataset)
+            self.assertEqual(baseline, removed,
+                             "TV5 must work without any pre-label file")
+
+    def test_pipeline_does_not_pass_a_prelabel_path_to_the_detector(self) -> None:
+        """No production code path may wire the pre-label file into inference."""
+        import inspect
+
+        from TV5_ActiveLearning.pillar_3_core.inference import mock_detector
+
+        source = inspect.getsource(mock_detector.build_detector)
+        self.assertNotIn("prelabel", source,
+                         "build_detector must not consume the TV2 pre-label file")
+
+    def test_scoring_uses_the_configured_model_id(self) -> None:
+        """The scores must record which model produced them (TV4 checkpoint)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = generate_mock_dataset(root / "mock", n_images=60, seed=3,
+                                             seed_size=10, val_size=10, test_size=10,
+                                             multi_image_groups=2)
+            from TV5_ActiveLearning.shared.config import load_al_config
+
+            config = load_al_config(
+                DEFAULT_AL_CONFIG,
+                DEFAULT_DATASETS_CONFIG,
+                overrides={"dataset_id": "mock_v1"},
+            )
+            config.dataset.root = str(dataset.root)
+            config.dataset.manifest = dataset.manifest_path.relative_to(dataset.root).as_posix()
+            config.output_dir = str(root / "out")
+            config.budget.k = 10
+            config.primary.framework = "mock"
+            config.primary.id = "tv4-checkpoint-r0"
+            config.secondary.framework = "mock"
+
+            from TV5_ActiveLearning.pillar_3_core.pipeline import run_round
+            from TV5_ActiveLearning.shared.io_utils import read_csv
+            from TV5_ActiveLearning.shared.types import ALRequest
+
+            result = run_round(config, ALRequest(dataset_id="mock_v1"))
+            self.assertTrue(result.ok, result.errors)
+            rows = read_csv(Path(result.scores_file))
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertEqual(row["model_id"], "tv4-checkpoint-r0",
+                                 "scores.csv must record the TV4 checkpoint id")
+
+    def test_round_zero_is_rejected(self) -> None:
+        """TV5 has no round 0: the pool selection always starts at round 1.
+
+        TV4 always trains and produces a model before TV5 runs - even in the
+        very first round - so a checkpoint is always available and there is no
+        special case to handle for round 0.
+        """
+        from TV5_ActiveLearning.shared.config import ConfigError, load_al_config
+
+        with self.assertRaises(ConfigError):
+            load_al_config(
+                DEFAULT_AL_CONFIG,
+                DEFAULT_DATASETS_CONFIG,
+                overrides={"dataset_id": "mock_v1", "round": 0},
+            )
+
+    def test_round_one_uses_the_checkpoint_tv4_just_produced(self) -> None:
+        """Round 1 must score the pool with the round-0 TV4 checkpoint.
+
+        The checkpoint directory index is the *data* round, not the TV5 round:
+        round 1 of TV5 consumes the model trained on the seed batch.
+        """
+        from TV5_ActiveLearning.shared.config import load_al_config
+
+        config = load_al_config(
+            DEFAULT_AL_CONFIG,
+            DEFAULT_DATASETS_CONFIG,
+            overrides={"dataset_id": "mock_v1", "round": 1},
+        )
+        self.assertEqual(config.round, 1)
+        self.assertIsNotNone(config.primary)
+        self.assertEqual(config.primary.path, "artifacts/models/round_0/best.pt",
+                         "round 1 must use the checkpoint TV4 produced")
+        self.assertIn("r0", config.primary.id)
 
 
 if __name__ == "__main__":

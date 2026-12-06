@@ -10,6 +10,61 @@ Liên quan: [`TV5-SPEC-flow.md`](TV5-SPEC-flow.md) · [`TV5-SPEC-output.md`](TV5
 
 ---
 
+## 0. Bản chất: TV5 đo độ khó bằng mô hình của TV4
+
+> **Đây là điều quan trọng nhất của toàn bộ Module 5, và là lý do TV5 không đọc
+> pre-label của TV2.**
+
+### Một vòng chạy gồm nhiều công đoạn, TV5 luôn ở cuối vòng
+
+```
+Vòng N:
+
+  TV1  tách dữ liệu, kiểm tra rò rỉ
+  TV2  pre-label (dự đoán sơ bộ để con người rà soát)
+  TV3  con người gán nhãn + kiểm duyệt chất lượng
+  TV4  huấn luyện mô hình  --->  output: MO HINH (checkpoint)
+                                    |
+                                    v
+  TV5  lay mo hinh do cham diem TOAN BO POOL
+       (nhung anh chua tung duoc gan nhan)  --->  tim hard case
+                                    |
+                                    v
+       selected_images.csv  --->  dua hard case nay thanh vong moi (Vong N+1)
+```
+
+**TV5 luôn ở cuối vòng chạy — kể cả vòng đầu tiên.** Vòng đầu tiên vẫn có
+đầy đủ: TV4 huấn luyện và cho ra mô hình, TV5 lấy chính mô hình đó để chấm
+điểm pool.
+
+**Hard case là độ khó *đối với mô hình vừa huấn luyện*.** Một ảnh chỉ "hard"
+khi mô hình đang chạy **chưa làm được** nó.
+
+### Vì sao không lấy pre-label của TV2 làm điểm số
+
+| # | Lý do | Chi tiết |
+|---|---|---|
+| 1 | **Phạm vi không khớp** | Pre-label của TV2 chỉ chạy trên batch đang xử lý (để người rà soát sửa). TV5 phải xếp hạng **toàn bộ pool** (74.860 ảnh) — nơi TV2 chưa và không nên chạy inference. |
+| 2 | **Sai mô hình** | Pre-label là output của mô hình *trước đó*. Dùng nó để chọn dữ liệu cho vòng sau ⇒ đo độ khó của sai mô hình. |
+| 3 | **Mất khả năng học** | Nếu chấm điểm bằng pre-label: ảnh nào pre-label đã đúng sẽ có điểm thấp ⇒ **không bao giờ được chọn** ⇒ vòng lặp AL đứng yên. |
+
+**Vì vậy:**
+- Nguồn điểm số = **inference trực tiếp** bằng checkpoint của TV4
+  (`models.primary.path`), chạy trên toàn bộ pool, với **vector xác suất đầy
+  đủ** (softmax trên class logits) — không dùng export NMS-free của TV2 vì
+  export đó chỉ trả `conf`/`cls`.
+- Tín hiệu **disagreement (T2)** cần *hai* mô hình ⇒ dùng checkpoint thứ hai
+  (VD: RT-DETR của TV4), **không** dùng pre-label.
+- File pre-label **vẫn được sinh ra trong mock** chỉ để giả lập "TV2 đã chạy"
+  và kiểm tra tính bất biến của kiến trúc — **không** được đọc bởi bất kỳ
+  đường chạy production nào.
+
+> **Bất biến được kiểm chứng bằng test.**
+> `tests/test_module5.py::TestArchitectureInvariants` fail nếu có bất kỳ thay
+> đổi nào khiến TV5 bắt đầu đọc pre-label.
+
+---
+
 ## 1. Cấp lệnh gọi — `ALRequest`
 
 Định nghĩa tại `shared/types.py`. Đây là hợp đồng giữa pipeline/app và Module 5.
@@ -35,7 +90,6 @@ class ALRequest:
     work_dir: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 ```
-
 | Trường | Kiểu | Bắt buộc | Mặc định | Ý nghĩa |
 |---|---|---|---|---|
 | `dataset_id` | str | ✅ | — | Khóa tra cứu trong `datasets.yaml`. Duy nhất là bắt buộc. |
@@ -118,7 +172,6 @@ datasets:
     small_area_px: 32
     exclude_splits: [test, val]
 ```
-
 | Trường | Bắt buộc | Mặc định | Ý nghĩa |
 |---|---|---|---|
 | `id` | ✅ | — | Định danh bộ dữ liệu, khớp `ALRequest.dataset_id`. |
@@ -141,7 +194,6 @@ datasets:
 | `exclude_splits` | | `[]` | Split **cấm** xuất hiện trong pool (test/val). |
 
 ### Adapter khả dụng
-
 | `adapter` | Layout mong đợi | Ghi chú |
 |---|---|---|
 | `manifest_csv` | `<root>/<split>/images/<id>.jpg` + `<root>/metadata/data_manifest.csv` (17 cột) | **Production hiện tại** |
@@ -170,7 +222,6 @@ models:
     enabled: true
     class_map: {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
 ```
-
 | Trường | Mặc định | Ràng buộc |
 |---|---|---|
 | `path` | — | **Bắt buộc** nếu model được dùng. Phải tồn tại. |
@@ -188,7 +239,6 @@ models:
 > Luôn kiểm tra `model.names` khớp 6 class theo cùng thứ tự trước khi bật tín hiệu disagreement.
 
 ### 3.2 `budget`
-
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `k` | `2000` | Số ảnh gán trong vòng. Phải > 0. |
@@ -211,7 +261,6 @@ scoring:
   rare_classes: [bus, truck, pedestrian]
   hard_contexts: [night, dawn/dusk, rainy, snowy, foggy, tunnel]
 ```
-
 | Trường | Giá trị hợp lệ | Mặc định | Ý nghĩa |
 |---|---|---|---|
 | `weights.*` | số thực | xem bảng | Trọng số 6 tín hiệu. Tổng phải > 0. |
@@ -223,7 +272,6 @@ scoring:
 | `small_area_px` | int | kế thừa từ dataset spec | Ngưỡng vật thể nhỏ. |
 
 ### 3.4 `guardrails`
-
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `min_predictions` | `1` | Dưới ngưỡng này ⇒ ảnh không có tín hiệu ⇒ **drop**. |
@@ -240,7 +288,6 @@ quotas:
   context:  {night: 0.20, bad_weather: 0.15}
   context_max: {undefined: 0.15}
 ```
-
 | Trường | Ý nghĩa |
 |---|---|
 | `classes` | Tỉ lệ **tối thiểu** của batch có class này. |
@@ -249,7 +296,6 @@ quotas:
 | `max_per_stratum` | Trần số ảnh mỗi lát `scene\|timeofday\|weather`. |
 
 ### 3.6 `diversity`, `output`, `work_dir`
-
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `diversity.mode` | `metadata_strata` | `metadata_strata` \| `fiftyone_uniqueness` |
@@ -271,7 +317,6 @@ quotas:
 ### 4.1 Manifest (bắt buộc)
 
 Đường dẫn: `<root>/<manifest>`. Adapter `manifest_csv` yêu cầu các cột:
-
 | Cột | Bắt buộc | Dùng để |
 |---|---|---|
 | `image_id` | ✅ | khóa chính, tên file ảnh (phải là **tên file trần**, đuôi `.jpg`) |
@@ -289,7 +334,6 @@ quotas:
 ### 4.2 `split.json` (khuyến nghị)
 
 Đường dẫn: `<root>/<split_config>`. TV5 đọc để ghi provenance:
-
 | Trường | Dùng để |
 |---|---|
 | `base_total` | đối chiếu số dòng manifest |
@@ -303,15 +347,19 @@ quotas:
 
 Yêu cầu: `status == "CONFIRMED"`, danh sách `classes[]` mỗi phần tử có `name` và `aliases[]` không trùng nhau. Số class **không** hard-code trong code TV5 — nó đọc từ đây.
 
-### 4.4 Checkpoint
+### 4.4 Checkpoint — nguồn điểm số duy nhất
 
-| Loại | Đường dẫn | Yêu cầu |
-|---|---|---|
-| Chính | `models.primary.path` | File `.pt` tồn tại; nạp được; `model.names` khớp taxonomy |
-| Thứ hai | `models.secondary.path` | Như trên; **cùng taxonomy 6 class** nếu bật tín hiệu disagreement |
+| Loại | Đường dẫn | Nguồn | Yêu cầu |
+|---|---|---|---|
+| Chính | `models.primary.path` | **TV4** — mô hình vừa huấn luyện trong vòng này | File `.pt` tồn tại; nạp được; `model.names` khớp taxonomy |
+| Thứ hai | `models.secondary.path` | **TV4** — mô hình thứ hai (VD: RT-DETR) | Như trên; **cùng taxonomy 6 class** nếu bật tín hiệu disagreement |
 
 > Model thiếu file ⇒ `FileNotFoundError` với hướng dẫn dùng `mode=mock`.
 > (Chỉ dùng mock để kiểm tra code — **không** dùng kết quả mock để giao TV1.)
+
+> **Không có pre-label trong danh sách này.** Xem §0 để hiểu vì sao TV5 chấm
+> điểm bằng checkpoint TV4 chứ không dùng output của TV2. Tín hiệu
+> disagreement (T2) cũng lấy từ checkpoint thứ hai, không lấy từ pre-label.
 
 ### 4.5 Nhãn của split đánh giá (tuỳ chọn, chỉ để calibration)
 
@@ -321,7 +369,6 @@ Dùng cho `calibration_report.py`. **Không bao giờ** dùng split `test`.
 ---
 
 ## 5. Bảng kiểm tra đầu vào (V1–V7)
-
 | ID | Kiểm tra | Nơi thực hiện | Khi fail |
 |---|---|---|---|
 | V1 | pool không rỗng | `pillar_2_input_loader/loader.py::load_pool` | raise `ValueError` |
@@ -340,7 +387,6 @@ Dùng cho `calibration_report.py`. **Không bao giờ** dùng split `test`.
 ## 6. Input từ tầng 1 (chỉ khi `mode=mock`)
 
 Khi `mode=mock` **và** dataset thật chưa tồn tại, tầng 1 sinh ra:
-
 | Đường dẫn | Nội dung |
 |---|---|
 | `<work_dir>/mock_<dataset_id>/{train_seed,val,test,pool}/images/*.jpg` | ảnh JPEG tổng hợp |
@@ -350,3 +396,38 @@ Khi `mode=mock` **và** dataset thật chưa tồn tại, tầng 1 sinh ra:
 | `<...>/prelabel/prelabel_predictions.csv` | box + vector xác suất đầy đủ (mô phỏng TV2) |
 
 Đặc biệt: `sequence_id` **rỗng 100%** và `group_id` có các nhóm nhiều ảnh — đúng thực tế BDD100K.
+
+> **File pre-label trong mock KHÔNG được TV5 đọc.** Nó chỉ tồn tại để giả lập
+> "TV2 đã chạy" và để test bất biến kiến trúc (§0). Muốn xác nhận:
+> `TestArchitectureInvariants::test_prelabel_file_does_not_influence_scoring`
+> sẽ fail nếu ai đó nối file này vào đường chấm điểm.
+
+### 6.1 Mức độ trung thực của dữ liệu giả
+
+Không phải mọi thứ trong mock đều "giống thật" tuyệt đối. Bảng dưới phân biệt rõ
+**cái nào là công thức thật** và **cái nào là giá trị ảo**:
+
+| Hạng mục | Mock sinh ra | Mức độ trung thực |
+|---|---|---|
+| `md5` | md5 byte thật của file | ✅ **Trùng khớp 100%** với TV1 (`scripts/common.py::file_md5`) |
+| `pixel_md5` | md5 của pixel RGB đã giải mã | ✅ **Trùng khớp 100%** — `shared/hashing.py` dùng đúng công thức TV1 |
+| `phash` | pHash DCT 64-bit thật | ✅ **Trùng khớp 100%** — cùng thuật toán, cùng cách loại DC khỏi median |
+| `width`, `height` | kích thước ảnh thật | ✅ Trùng khớp |
+| `group_id` | sha256 trên tên ảnh sort | ✅ **Trùng khớp 100%** — cùng công thức với TV1 |
+| 17 cột manifest | đúng tên, đúng thứ tự | ✅ Trùng khớp schema |
+| `split.json` | đủ mọi khoá TV1 dùng (`audit`, `rounds`, `taxonomy_sha256`, `classes`, `slices`…) | ✅ Trùng khớp *cấu trúc* |
+| `audit.*` | `status="PASS"`, leakage 0% | ⚠️ **Giá trị ảo** — khai báo, không đo. TV1 thật sẽ chạy kiểm tra hash + pHash |
+| `rounds[0].instances` | toàn 0 | ⚠️ **Giá trị ảo** — round 0 thật có số instance do TV3 đếm |
+| Nội dung ảnh | trời + mặt đường + khối màu | ❌ **Không thực tế** — không phải ảnh giao thông, detector thật sẽ cho kết quả vô nghĩa |
+| `class_distribution.csv` | suy ra từ box giả | ❌ **Không thực tế** — phản ánh đồ giả, không phải BDD100K |
+| `prelabel_predictions.csv` | box ngẫu nhiên có vector xác suất | ⚠️ Hình thức đúng (TV2 cũng vậy), **phân bố là giả** — và **không được đọc** bởi TV5 (§0) |
+| `sequence_id` | rỗng 100% | ✅ Đúng thực tế BDD100K |
+
+> **Kết luận.** Mock dùng để **kiểm thử contract** (schema, hash, thuật toán, giao tiếp
+> với TV1) — và ở những chỗ đó nó giờ **khớp 100%** với công thức của TV1. Nó
+> **không** dùng để đánh giá chất lượng: điểm hard-case trên ảnh giả không có ý nghĩa
+> thống kê. Muốn đo chất lượng thật, `mode=full` với dataset + checkpoint thật.
+>
+> **Bằng chứng.** `TV5_ActiveLearning/tests/test_module5.py` có test
+> `test_mock_manifest_hashes_match_tv1_formula` dùng chính code của TV1
+> (`scripts/common.py`) làm chuẩn đối chiếu.

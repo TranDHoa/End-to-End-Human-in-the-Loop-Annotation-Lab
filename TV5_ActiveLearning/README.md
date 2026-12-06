@@ -3,8 +3,21 @@
 Chọn ảnh pool nào để con người gán nhãn tiếp theo, nhằm tối đa hoá giá trị học được
 từ mỗi ảnh — thay vì gán ngẫu nhiên.
 
-Module này chạy **sau khi TV4 train xong model của vòng trước**, và **trước khi** TV1
-release batch để TV2/TV3 xử lý.
+Module này chạy **cuối mỗi vòng**, **sau khi TV4 huấn luyện xong mô hình**, và
+**trước khi** TV1 release batch để TV2/TV3 xử lý.
+
+Một vòng của M50 đi như sau:
+
+```
+TV1 tách dữ liệu -> TV2 pre-label -> TV3 người rà soát -> TV4 huấn luyện
+                                                        │
+                                                        ▼
+                        TV5: lấy mô hình đó chấm điểm toàn bộ pool,
+                             tìm hard case, đưa thành vòng mới
+```
+
+Kể cả vòng đầu tiên cũng đúng như vậy: TV4 vẫn huấn luyện và cho ra mô hình,
+TV5 vẫn lấy mô hình đó để chấm điểm pool.
 
 ---
 
