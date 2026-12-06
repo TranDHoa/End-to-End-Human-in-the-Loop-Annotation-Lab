@@ -1,0 +1,6 @@
+outs:
+- md5: 7cbfe9af6584698f7b86b70bdfe82be0.dir
+  size: 96068688
+  nfiles: 512
+  hash: md5
+  path: round_0
