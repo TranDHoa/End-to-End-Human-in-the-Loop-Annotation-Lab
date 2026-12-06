@@ -1,4 +1,4 @@
-﻿# Pre-label report — Round 0 (TV2)
+# Pre-label report — Round 0 (TV2)
 
 ## 1. Phạm vi
 - Batch: 500 ảnh từ `train_seed`, chọn ngẫu nhiên seed 42, một ảnh/`group_id`, phân tầng theo timeofday rồi weather (`batch_r0.csv`, `batch_r0.summary.json`).
@@ -61,11 +61,15 @@ Giả định: vẽ + gán lớp 1 box = 8 s, xóa 1 box sai = 2 s; số TP/FP/F
 
 Con số này nhạy với giả định thời gian; cần baseline gán tay 25 ảnh để thay thế. Traffic sign gần như toàn bộ là FN nên kéo mức tiết kiệm xuống.
 
-## 8. Câu hỏi mở (TV1/TV3)
-1. 5 hay 6 lớp (plan ghi 5, dữ liệu/GT dùng 6).
-2. Tên guideline: `guideline.md` (README) hay `labeling_guideline_v1.0.md` (plan).
-3. Nháp hợp nhất hai model có được chấp nhận làm pre-label chính thức?
-4. Import `prelabeled_dataset.zip` + `cvat_labels.json` vào CVAT cần chạy thử.
-5. `TV2_Prelabel/` có nằm cùng PR không (guard `preflight_dvc.py`).
+## 8. Đã chốt và câu hỏi mở
+
+Đã chốt:
+1. Dùng **6 class**: car, bus, truck, traffic sign, traffic light, pedestrian.
+2. Guideline đặt tên **`labeling_guideline_v1.0.md`** (theo plan).
+
+Còn mở (TV1/TV3):
+1. Nháp hợp nhất hai model có được chấp nhận làm pre-label chính thức không?
+2. Import `prelabeled_dataset.zip` + `cvat_labels.json` vào CVAT cần chạy thử (5–10 ảnh).
+3. `TV2_Prelabel/` có nằm cùng PR không (guard `preflight_dvc.py`)?
 
 > Vị trí file: `qc_candidates.csv` và `calibration/` nằm trong `artifacts/prelabel/round_0/` (DVC) vì `*.csv` bị .gitignore chặn.
