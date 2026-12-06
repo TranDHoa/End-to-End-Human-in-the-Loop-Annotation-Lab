@@ -147,7 +147,7 @@ guardrail → quota → rank & cut → đóng nhóm rò rỉ → kiểm tra lạ
 ## Kiểm thử
 
 ```bash
-python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 19 test
+python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 27 test
 ```
 
 ---
@@ -160,6 +160,7 @@ python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 19 test
 | [`docs/TV5-SPEC-input.md`](docs/TV5-SPEC-input.md) | Đặc tả INPUT (3 cấp: lệnh gọi / cấu hình / dữ liệu) |
 | [`docs/TV5-SPEC-output.md`](docs/TV5-SPEC-output.md) | Đặc tả OUTPUT (3 cấp: trả về / file / bàn giao) |
 | `../../Docs/TV5-Active-Learning-kien-truc.html` | Đặc tả kiến trúc & thuật toán đầy đủ |
+| `../../Docs/TV5-HardCase-Formula.html` | Chấm điểm pool & công thức tìm hard case (số liệu từ lần chạy thật trên 74.860 ảnh) |
 
 ---
 
