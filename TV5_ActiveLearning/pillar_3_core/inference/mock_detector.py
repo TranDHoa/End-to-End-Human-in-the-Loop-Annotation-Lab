@@ -135,4 +135,6 @@ def build_detector(spec: Any, *, root: Path | None = None, n_classes: int = 6):
 
     return UltralyticsDetector(spec.id, weights, imgsz=spec.imgsz,
                                conf_thresh=spec.conf_thresh, iou_thresh=spec.iou_thresh,
-                               device=spec.device, class_map=spec.class_map)
+                               device=spec.device, class_map=spec.class_map,
+                               n_classes=n_classes,
+                               cache_dir=getattr(spec, "cache_dir", None))

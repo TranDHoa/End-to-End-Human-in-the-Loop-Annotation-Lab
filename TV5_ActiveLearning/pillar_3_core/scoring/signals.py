@@ -260,11 +260,18 @@ def compute_signals(
     hard_contexts: Sequence[str] = (),
     context_weights: dict[str, float] | None = None,
     secondary: dict[str, ImagePrediction] | None = None,
+    stratum_counts: Counter | None = None,
 ) -> dict[str, ScoreSignals]:
-    """Compute every raw signal for every image."""
+    """Compute every raw signal for every image.
+
+    ``stratum_counts`` may be passed in when the pool is scored in chunks: the
+    diversity signal is defined against the *global* stratum distribution of
+    the pool, so it must not be recomputed per chunk.
+    """
     rare_weights = rare_weights or {}
     context_weights = context_weights or {}
-    stratum_counts = Counter(meta.context_key for meta in metas.values())
+    if stratum_counts is None:
+        stratum_counts = Counter(meta.context_key for meta in metas.values())
 
     result: dict[str, ScoreSignals] = {}
     for image_id, meta in metas.items():

@@ -103,6 +103,7 @@ class ModelSpec:
     device: str = "cpu"
     class_map: dict[str, int] = field(default_factory=dict)
     framework: str = "ultralytics"
+    cache_dir: str | None = None
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any] | None) -> "ModelSpec | None":
@@ -114,6 +115,7 @@ class ModelSpec:
             return None
         model_id = str(data.pop("id", Path(path).stem))
         class_map = {str(k): int(v) for k, v in (data.pop("class_map", {}) or {}).items()}
+        cache_dir = data.pop("cache_dir", None)
         return cls(
             id=model_id,
             path=path,
@@ -124,6 +126,7 @@ class ModelSpec:
             device=str(data.pop("device", "cpu")),
             class_map=class_map,
             framework=str(data.pop("framework", "ultralytics")),
+            cache_dir=str(cache_dir) if cache_dir else None,
         )
 
 
@@ -350,6 +353,16 @@ def load_al_config(
     secondary = ModelSpec.from_dict(models.get("secondary"))
     if primary is None and "primary" not in models:
         raise ConfigError("models.primary is required (path may point to a not-yet-trained checkpoint)")
+
+    # The raw predictions of a full pool round are expensive; the cache makes
+    # a re-scoring (new weights, new quotas) cheap. It lives in the scratch
+    # directory and is never committed.
+    work_root = overrides.get("work_dir") or data.get("work_dir")
+    cache_root = str(resolve(work_root)) if work_root else ""
+    if cache_root:
+        for model in (primary, secondary):
+            if model is not None and not model.cache_dir:
+                model.cache_dir = str(Path(cache_root) / "cache" / model.id)
 
     budget = BudgetSpec.from_dict(data.get("budget"))
     if overrides.get("budget_k"):
