@@ -2,3 +2,5 @@ Pillow>=10.4,<13
 numpy>=1.26,<3
 tqdm>=4.66,<5
 dvc>=3.60,<4
+cvat-sdk>=2,<3
+keyring>=25,<26

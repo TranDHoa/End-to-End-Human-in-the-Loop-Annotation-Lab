@@ -141,6 +141,33 @@ dvc pull -r team_storage artifacts/prelabel/round_0.dvc -j 2
 
 Import ảnh và pre-label vào CVAT, kiểm tra nhãn sai lớp, thiếu/thừa đối tượng, bbox lỏng/chặt, xuất nhãn YOLO đã QC, CVAT export và báo cáo. Giữ đúng tên ảnh. Một ảnh đã duyệt phải có một file TXT, kể cả ảnh không có đối tượng mục tiêu.
 
+#### Tự động nhập gói TV2 vào CVAT (Windows)
+
+`TV3_CVAT_QC/scripts/auto_import_prelabel.py` theo dõi `origin/main`. Khi pointer
+`artifacts/prelabel/round_0.dvc` đổi sau khi PR của TV2 được merge, tool chạy
+`dvc pull`, kiểm tra gói YOLO và tạo một CVAT task mới kèm ảnh và pre-label trên CVAT
+local.
+Mặc định task được tạo độc lập; nếu đã có Project phù hợp, đặt `CVAT_PROJECT_ID`
+trong môi trường Windows để tạo task bên trong Project đó. Địa chỉ mặc định là
+`http://localhost:8080`; tool từ chối mọi CVAT_URL không trỏ tới loopback nên không
+gửi dữ liệu lên CVAT.ai hay máy chủ ngoài.
+
+Thiết lập một lần trong PowerShell tại repo:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py configure-token
+.\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py run-once
+.\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py install-task
+```
+
+`configure-token` nhập token ẩn và lưu vào Windows Credential Manager; không đưa
+token vào Git hoặc chia sẻ qua chat. `run-once` nhập gói hiện có và ghi nhận hash
+để tránh nhập lại. `install-task` khởi chạy watcher ngay và cài Scheduled Task
+chạy watcher khi người dùng đăng nhập; máy cần
+đang bật, Google Drive Desktop đã mount, và repo phải ở branch `main` với working
+tree sạch. Log nằm trong `%LOCALAPPDATA%\TV3CvatImporter\watcher.log`.
+
 ### Thành viên 4 — Training và đánh giá
 
 ```powershell
