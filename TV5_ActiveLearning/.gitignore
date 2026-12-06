@@ -1,0 +1,35 @@
+# ---------------------------------------------------------------------------
+# TV5 - Module 5 (Active Learning / Hard Case Mining)
+#
+# Only SOURCE is committed: code, configuration, documentation, tests.
+#
+# Everything produced while a round runs lives OUTSIDE this folder, in
+# TV5_ActiveLearning_TMP/ (which has its own .gitignore). The rules below
+# are the defence in depth: they guarantee that nothing generated can ever
+# slip into a commit, even with 'git add -f'.
+# ---------------------------------------------------------------------------
+
+# --- runtime artefacts ------------------------------------------------------
+/outputs/
+/work/
+/reports/
+/results/
+/weights/
+/exports/
+/pipeline_request.json
+
+# NOTE: /evidence/ is intentionally NOT ignored. It follows the repository
+# convention (see TV3_CVAT_QC/evidence/) and holds the review evidence that
+# the team may want to commit on purpose.
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.venv/
+venv/

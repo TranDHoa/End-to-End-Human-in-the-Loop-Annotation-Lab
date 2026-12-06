@@ -1,0 +1,17 @@
+# ---------------------------------------------------------------------------
+# TV5_ActiveLearning_TMP - runtime area of Module 5.
+#
+# Everything in this folder is produced WHILE a round runs and is never
+# committed:
+#
+#   outputs/round_N/   the artefacts of a round (selected_images.csv, ...)
+#   work/              scratch space (mock datasets, caches, raw predictions)
+#
+# The folder is kept outside TV5_ActiveLearning/ on purpose: the source
+# module stays clean, so "what is code" and "what is data" cannot be
+# confused at review time.
+#
+# This file is the only thing inside that Git keeps.
+# ---------------------------------------------------------------------------
+*
+!.gitignore
