@@ -1,0 +1,1546 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TV5 · Kiến trúc Mục 5 — Active Learning / Hard Case Mining | Đặc tả thiết kế</title>
+<style>
+:root{
+  --bg:#0b0f14;
+  --bg-soft:#111721;
+  --panel:#151c26;
+  --panel-2:#1a2330;
+  --panel-3:#1e2836;
+  --line:#263243;
+  --line-soft:#1e2733;
+  --txt:#e8eef5;
+  --txt-dim:#9dabbb;
+  --txt-faint:#6d7b8c;
+  --accent:#4da3ff;
+  --accent-2:#5fd6a8;
+  --warn:#ffb454;
+  --danger:#ff7a85;
+  --violet:#b78cff;
+  --gold:#ffd479;
+  --radius:14px;
+  --mono:"Cascadia Code","JetBrains Mono","Fira Code",Consolas,monospace;
+  --sans:"Segoe UI",Inter,system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{
+  background:var(--bg);color:var(--txt);font-family:var(--sans);
+  line-height:1.72;font-size:16px;-webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 460px at 10% -6%, rgba(77,163,255,.14), transparent 60%),
+    radial-gradient(720px 400px at 94% 2%, rgba(183,140,255,.10), transparent 60%);
+}
+.wrap{position:relative;z-index:1;max-width:1220px;margin:0 auto;padding:0 24px 110px}
+
+header.hero{padding:58px 0 34px;border-bottom:1px solid var(--line-soft);margin-bottom:34px}
+.kicker{
+  display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:11.5px;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--accent);
+  background:rgba(77,163,255,.10);border:1px solid rgba(77,163,255,.28);
+  padding:6px 13px;border-radius:999px;margin-bottom:20px;
+}
+.kicker .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+h1{font-size:clamp(26px,4.2vw,44px);line-height:1.15;font-weight:700;letter-spacing:-.022em;margin-bottom:12px}
+h1 .code{font-family:var(--mono);color:var(--accent);font-weight:600}
+.subtitle{font-size:clamp(16px,2vw,20px);color:var(--txt-dim);max-width:84ch;font-weight:400}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.chip{
+  font-family:var(--mono);font-size:12.5px;color:var(--txt-dim);
+  background:var(--panel);border:1px solid var(--line);padding:6px 12px;border-radius:8px;
+  display:inline-flex;gap:7px;align-items:center;
+}
+.chip b{color:var(--txt);font-weight:600}
+.chip.ok{color:var(--accent-2);border-color:rgba(95,214,168,.3);background:rgba(95,214,168,.07)}
+.chip.warn{color:var(--warn);border-color:rgba(255,180,84,.3);background:rgba(255,180,84,.07)}
+
+section{margin-bottom:52px;scroll-margin-top:20px}
+.sec-head{display:flex;align-items:baseline;gap:13px;margin-bottom:6px;flex-wrap:wrap}
+.sec-num{
+  font-family:var(--mono);font-size:11.5px;color:var(--accent);
+  background:rgba(77,163,255,.11);border:1px solid rgba(77,163,255,.3);
+  width:29px;height:29px;border-radius:9px;display:inline-flex;
+  align-items:center;justify-content:center;flex:0 0 auto;font-weight:600;
+}
+.sec-num.gold{color:var(--gold);background:rgba(255,212,121,.11);border-color:rgba(255,212,121,.32)}
+.sec-num.green{color:var(--accent-2);background:rgba(95,214,168,.11);border-color:rgba(95,214,168,.32)}
+.sec-num.violet{color:var(--violet);background:rgba(183,140,255,.11);border-color:rgba(183,140,255,.32)}
+.sec-num.red{color:var(--danger);background:rgba(255,122,133,.11);border-color:rgba(255,122,133,.32)}
+h2{font-size:clamp(20px,2.6vw,27px);font-weight:650;letter-spacing:-.015em}
+.sec-lead{color:var(--txt-dim);max-width:92ch;margin:6px 0 22px}
+
+h3{font-size:17.5px;font-weight:640;margin:26px 0 10px;color:var(--txt);
+   padding-left:12px;border-left:3px solid var(--accent)}
+h4{font-size:15px;font-weight:620;margin:18px 0 8px;color:var(--txt-dim);
+   font-family:var(--mono);letter-spacing:.01em}
+
+.brief{
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  border-left:3px solid var(--violet);padding:26px 28px;margin:18px 0;
+}
+.brief .bf-head{display:flex;align-items:center;gap:9px;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--line-soft)}
+.brief .bf-head .dot{width:7px;height:7px;border-radius:50%;background:var(--violet);flex:0 0 auto}
+.brief .bf-head span{font-family:var(--mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--violet);font-weight:600}
+.brief.warn{border-left-color:var(--warn)} .brief.warn .bf-head .dot{background:var(--warn)} .brief.warn .bf-head span{color:var(--warn)}
+.brief.danger{border-left-color:var(--danger)} .brief.danger .bf-head .dot{background:var(--danger)} .brief.danger .bf-head span{color:var(--danger)}
+.brief.ok{border-left-color:var(--accent-2)} .brief.ok .bf-head .dot{background:var(--accent-2)} .brief.ok .bf-head span{color:var(--accent-2)}
+
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.2px}
+th,td{padding:10px 13px;border-bottom:1px solid var(--line-soft);text-align:left;vertical-align:top}
+th{background:var(--panel-2);color:var(--txt-dim);font-family:var(--mono);font-size:11.5px;
+   letter-spacing:.08em;text-transform:uppercase;font-weight:600;white-space:nowrap}
+tbody tr:hover{background:rgba(77,163,255,.045)}
+td code,p code,li code{font-family:var(--mono);font-size:.89em;color:var(--accent);
+   background:rgba(77,163,255,.09);padding:1.5px 6px;border-radius:5px}
+code{font-family:var(--mono)}
+.mono{font-family:var(--mono)}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:6px;
+     border:1px solid var(--line);background:var(--panel-2);color:var(--txt-dim);white-space:nowrap}
+.tag.req{color:var(--danger);border-color:rgba(255,122,133,.35);background:rgba(255,122,133,.08)}
+.tag.opt{color:var(--txt-faint)}
+.tag.rec{color:var(--accent-2);border-color:rgba(95,214,168,.3);background:rgba(95,214,168,.07)}
+.tag.in{color:var(--accent);border-color:rgba(77,163,255,.32);background:rgba(77,163,255,.08)}
+.tag.out{color:var(--gold);border-color:rgba(255,212,121,.32);background:rgba(255,212,121,.08)}
+
+pre{
+  background:#0d131b;border:1px solid var(--line);border-radius:11px;
+  padding:17px 19px;overflow-x:auto;margin:14px 0;
+  font-family:var(--mono);font-size:13.1px;line-height:1.62;color:#cfe0f0;
+}
+pre .c{color:#6d7b8c}
+pre .k{color:#b78cff}
+pre .s{color:#7fd88f}
+pre .n{color:#ffb454}
+pre code{background:none;padding:0}
+
+ul,ol{padding-left:22px;margin:10px 0}
+li{margin:6px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+.card h4{margin:0 0 8px;color:var(--txt);font-family:var(--sans);font-size:15px}
+.card p{font-size:14px;color:var(--txt-dim);margin:6px 0}
+.callout{
+  border-radius:11px;padding:15px 18px;margin:14px 0;font-size:14.4px;
+  background:rgba(77,163,255,.07);border:1px solid rgba(77,163,255,.22);color:var(--txt-dim);
+}
+.callout.ok{background:rgba(95,214,168,.07);border-color:rgba(95,214,168,.24)}
+.callout.warn{background:rgba(255,180,84,.07);border-color:rgba(255,180,84,.26)}
+.callout.danger{background:rgba(255,122,133,.07);border-color:rgba(255,122,133,.26)}
+.callout b{color:var(--txt)}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin:18px 0}
+.flow .step{
+  background:var(--panel-2);border:1px solid var(--line);border-radius:10px;
+  padding:11px 14px;font-size:13px;flex:1 1 150px;min-width:140px;
+}
+.flow .step b{display:block;font-family:var(--mono);font-size:11px;color:var(--accent);margin-bottom:5px;letter-spacing:.06em}
+.flow .step span{color:var(--txt-dim);font-size:12.4px;line-height:1.5}
+.flow .arrow{align-self:center;color:var(--txt-faint);font-size:17px}
+.pill-row{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.pill{font-family:var(--mono);font-size:12px;padding:4px 11px;border-radius:999px;
+      background:var(--panel-2);border:1px solid var(--line);color:var(--txt-dim)}
+.toc{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px 26px;margin:26px 0}
+.toc ol{columns:2;column-gap:34px;margin:0;padding-left:20px}
+.toc a{color:var(--txt-dim);text-decoration:none;font-size:14.2px}
+.toc a:hover{color:var(--accent)}
+.toc li{margin:5px 0;break-inside:avoid}
+hr{border:0;border-top:1px solid var(--line-soft);margin:34px 0}
+.small{font-size:13.2px;color:var(--txt-faint)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--txt-dim);margin:10px 0}
+@media (max-width:860px){.grid2,.grid3{grid-template-columns:1fr}.toc ol{columns:1}}
+footer{border-top:1px solid var(--line-soft);margin-top:56px;padding-top:22px;color:var(--txt-faint);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="kicker"><span class="dot"></span>VINUNI AICB · AI.20K COHORT 5 · M50 · MỤC 5 — ACTIVE LEARNING</div>
+  <h1>Kiến trúc code hoàn thiện cho <span class="code">Mục 5 — Active Learning / Hard Case Mining</span></h1>
+  <p class="subtitle">
+    Đặc tả thiết kế cho vai trò Thành viên 5: kiến trúc module, hợp đồng Input/Output bắt buộc,
+    thuật toán scoring &amp; selection, và cách tổng quát hoá để chạy được trên <b>bất kỳ bộ dữ liệu</b>
+    nào mà vẫn chạy ổn trên bộ BDD100K hiện tại.
+  </p>
+  <div class="meta-row">
+    <span class="chip"><b>Phạm vi:</b> S6 — Chọn hard case</span>
+    <span class="chip"><b>Repo đích:</b> End-to-End-Human-in-the-Loop-Annotation-Lab</span>
+    <span class="chip"><b>Module:</b> TV5_ActiveLearning/</span>
+    <span class="chip ok">Bộ hiện tại: BDD100K · 79.860 ảnh · 6 class</span>
+    <span class="chip warn">Trạng thái: đặc tả — chưa triển khai</span>
+  </div>
+</header>
+
+<div class="toc">
+  <ol>
+    <li><a href="#s1">Bối cảnh, phạm vi và ranh giới trách nhiệm</a></li>
+    <li><a href="#s2">Hợp đồng INPUT — đặc tả chi tiết</a></li>
+    <li><a href="#s3">Hợp đồng OUTPUT — đặc tả chi tiết</a></li>
+    <li><a href="#s4">Kiến trúc tổng thể (không phụ thuộc dataset)</a></li>
+    <li><a href="#s5">Cấu trúc thư mục &amp; cây module</a></li>
+    <li><a href="#s6">Luồng dữ liệu 8 bước (S6.0 → S6.7)</a></li>
+    <li><a href="#s7">Đặc tả thuật toán: scoring → guardrail → selection</a></li>
+    <li><a href="#s8">Cấu hình: schema AL config &amp; dataset spec</a></li>
+    <li><a href="#s9">CLI, entrypoint &amp; luồng chạy vòng</a></li>
+    <li><a href="#s10">Ràng buộc tương thích với script 04 của TV1</a></li>
+    <li><a href="#s11">Provenance, versioning &amp; reproducibility</a></li>
+    <li><a href="#s12">Kiểm thử &amp; cổng chặn chất lượng</a></li>
+    <li><a href="#s13">Hiệu năng &amp; scale</a></li>
+    <li><a href="#s14">Failure modes &amp; guard</a></li>
+    <li><a href="#s15">Mở rộng cho N bộ dữ liệu</a></li>
+    <li><a href="#s16">Lộ trình triển khai &amp; checklist nghiệm thu</a></li>
+  </ol>
+</div>
+
+<!-- ═══════════════ 1 ═══════════════ -->
+<section id="s1">
+  <div class="sec-head"><span class="sec-num">01</span><h2>Bối cảnh, phạm vi và ranh giới trách nhiệm</h2></div>
+  <p class="sec-lead">
+    Mục 5 là bước <b>duy nhất</b> trong vòng lặp quyết định <i>dữ liệu nào sẽ được gán tiếp theo</i>.
+    Đây cũng là bước bị phản biện nặng nhất: một pipeline “end-to-end” mà lấy mẫu ngẫu nhiên vẫn chạy được,
+    nhưng không có giá trị. Tài liệu này đặc tả <b>code</b> và <b>hợp đồng dữ liệu</b> cho bước đó.
+  </p>
+
+  <div class="brief">
+    <div class="bf-head"><span class="dot"></span><span>Định nghĩa vấn đề</span></div>
+    <p style="margin:0">
+      Cho tập pool <span class="mono">P</span> (ảnh chưa có nhãn), một detector <span class="mono">M</span> đã train,
+      và ngân sách gán nhãn <span class="mono">K</span> ảnh. Cần chọn tập con
+      <span class="mono">S ⊆ P</span>, |S| = K, sao cho việc gán nhãn <span class="mono">S</span> tạo ra cải thiện mô hình lớn nhất
+      so với <span class="mono">K</span> ảnh bất kỳ khác. Đây là <b>pool-based active learning</b> (kịch bản tiêu chuẩn của dự án xe tự hành).
+    </p>
+  </div>
+
+  <h3>1.1 Vị trí trong vòng lặp S0–S6</h3>
+  <div class="flow">
+    <div class="step"><b>S0 · INGEST</b><span>Manifest, prelabel nền toàn pool bằng model v0 (COCO)</span></div>
+    <div class="arrow">→</div>
+    <div class="step"><b>S1 · SPLIT</b><span>Tách eval/test/gold (đóng băng), tách seed</span></div>
+    <div class="arrow">→</div>
+    <div class="step"><b>S2 · PRELABEL</b><span>Model vN dự đoán → nhãn nháp đẩy CVAT</span></div>
+    <div class="arrow">→</div>
+    <div class="step"><b>S3 · ANNOTATE</b><span>Người sửa nhãn, ghi annot_time.csv</span></div>
+    <div class="arrow">→</div>
+    <div class="step"><b>S4 · QC GATE</b><span>Rule 100% box + gold + agreement → Release/Rework/Hold</span></div>
+    <div class="arrow">→</div>
+    <div class="step"><b>S5 · RELEASE+ TRAIN</b><span>Đóng gói nhãn, train model vN+1, đo eval</span></div>
+    <div class="arrow">→</div>
+    <div class="step" style="border-color:rgba(255,212,121,.4);background:rgba(255,212,121,.06)"><b style="color:var(--gold)">S6 · HARD CASE ★</b><span style="color:var(--txt)">Chấm điểm pool → chọn batch vòng sau — <b>ĐÂY LÀ MỤC 5</b></span></div>
+  </div>
+
+  <h3>1.2 Ranh giới trách nhiệm (đọc trước khi viết code)</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4 style="color:var(--accent-2)">TV5 <span style="font-weight:400">ĐƯỢC LÀM</span></h4>
+      <ul style="font-size:13.6px;margin:0">
+        <li>Chạy inference trên <b>pool</b> (không trên test, không trên val cho mục đích chọn).</li>
+        <li>Chấm điểm uncertainty / disagreement / độ khó theo vật thể.</li>
+        <li>Áp guardrail, quota, ràng buộc nhóm rò rỉ.</li>
+        <li>Xuất <code>selected_images.csv</code>, <code>scores.csv</code>, <code>mining_report.md</code>.</li>
+        <li>Calibrate trên <code>val</code> (có nhãn) — <b>không</b> dùng <code>test</code>.</li>
+        <li>Đóng góp ngược danh sách nghi vấn cho TV3 (mistakenness).</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4 style="color:var(--danger)">TV5 <span style="font-weight:400">KHÔNG ĐƯỢC LÀM</span></h4>
+      <ul style="font-size:13.6px;margin:0">
+        <li>Không đọc <code>dataset/gt_labels/</code> (GT gốc của seed/pool) — chỉ TV1 giữ.</li>
+        <li>Không dùng <code>test</code> để chọn ảnh, tune tham số hay chọn checkpoint.</li>
+        <li>Không sửa nhãn, không sửa manifest, không chạy <code>04_update_al_round.py</code>.</li>
+        <li>Không train model (việc của TV4) — chỉ <b>tiêu thụ</b> checkpoint.</li>
+        <li>Không push DVC không chỉ định target/remote; không commit file dữ liệu nặng vào Git.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="brief warn">
+    <div class="bf-head"><span class="dot"></span><span>Nguyên tắc bất di bất dịch</span></div>
+    <p style="margin:0">
+      <b>Active Learning chọn batch đáng học nhất, không tự tạo ground truth.</b>
+      Mọi điểm số chỉ là <i>giả thuyết về lỗi của model</i>. Người vẫn là nguồn sự thật duy nhất.
+      Vì vậy <code>scores.csv</code> phải là <b>dữ liệu thô có thể kiểm chứng lại</b>, không phải một con số trọng lựa.
+    </p>
+  </div>
+</section>
+
+<!-- ═══════════════ 2 ═══════════════ -->
+<section id="s2">
+  <div class="sec-head"><span class="sec-num">02</span><h2>Hợp đồng INPUT — đặc tả chi tiết</h2></div>
+  <p class="sec-lead">
+    Mọi đầu vào được chia thành 3 nhóm: <b>Dữ liệu</b> (pool + metadata), <b>Mô hình</b> (checkpoint), và
+    <b>Cấu hình</b> (tham số thuật toán). Bảng dưới là hợp đồng <b>bắt buộc</b> —
+    mọi mục đều được kiểm tra bằng code trước khi chạy, và thiếu mục bắt buộc ⇒ <b>fail sớm</b>, không chạy nửa vời.
+  </p>
+
+  <h3>2.1 Bảng hợp đồng Input</h3>
+  <table>
+    <thead><tr>
+      <th>ID</th><th>Tên đầu vào</th><th>Nguồn (bộ hiện tại)</th><th>Loại</th><th>Schema / ràng buộc</th><th>Ghi chú</th>
+    </tr></thead>
+    <tbody>
+      <tr>
+        <td class="mono">I1</td>
+        <td><b>Pool images</b></td>
+        <td class="mono">dataset/pool/images/*.jpg</td>
+        <td><span class="tag req">BẮT BUỘC</span></td>
+        <td>JPEG, 1280×720, RGB, quality 95<br>md5 khớp <code>data_manifest.csv</code></td>
+        <td>Không xoá file vật lý; pool chỉ <b>thu hẹp</b> theo manifest <code>active_split</code>.</td>
+      </tr>
+      <tr>
+        <td class="mono">I2</td>
+        <td><b>Manifest</b></td>
+        <td class="mono">dataset/metadata/data_manifest.csv</td>
+        <td><span class="tag req">BẮT BUỘC</span></td>
+        <td>17 cột: <code>image_id, base_split, active_split, selected_round, image_path, label_path, label_status, group_id, md5, pixel_md5, phash, width, height, scene, timeofday, weather, sequence_id</code></td>
+        <td><b>Nguồn sự thật duy nhất</b> về trạng thái pool, nhóm rò rỉ, và metadata ngữ cảnh.</td>
+      </tr>
+      <tr>
+        <td class="mono">I3</td>
+        <td><b>Split config</b></td>
+        <td class="mono">dataset/metadata/split.json</td>
+        <td><span class="tag req">BẮT BUỘC</span></td>
+        <td><code>audit.status == "PASS"</code>, <code>taxonomy_sha256</code> khớp I4, <code>base_total</code> khớp số dòng manifest, <code>rounds[]</code> liên tục</td>
+        <td>Kiểm tra <code>audit.status</code> = FAIL ⇒ dừng, không tự ý publish.</td>
+      </tr>
+      <tr>
+        <td class="mono">I4</td>
+        <td><b>Taxonomy</b></td>
+        <td class="mono">config/classes.json</td>
+        <td><span class="tag req">BẮT BUỘC</span></td>
+        <td><code>status == "CONFIRMED"</code>, đúng 6 class, mỗi class có alias, không trùng alias</td>
+        <td>Hash file (sha256) được ghi vào provenance mỗi vòng.</td>
+      </tr>
+      <tr>
+        <td class="mono">I5</td>
+        <td><b>Checkpoint chính</b></td>
+        <td class="mono">artifacts/models/round_N/best.pt</td>
+        <td><span class="tag req">BẮT BUỘC</span><br><span class="tag opt">trừ cold-start</span></td>
+        <td>Ultralytics <code>.pt</code> (<code>yolo26n</code> hoặc tương đương) + <code>metrics.json</code> + <code>training_report.md</code></td>
+        <td>Phải khớp <code>taxonomy_sha256</code> của lúc train. Lưu sha256 checkpoint.</td>
+      </tr>
+      <tr>
+        <td class="mono">I6</td>
+        <td><b>Model thứ hai</b></td>
+        <td class="mono">artifacts/models/round_N/rtdetr_*.pt</td>
+        <td><span class="tag opt">TÙY CHỌN</span><br><span class="tag rec">KHUYẾN NGHỊ</span></td>
+        <td>Cùng <b>taxonomy 6 class</b>, cùng <code>imgsz</code></td>
+        <td>Bật tín hiệu <b>disagreement</b> — tín hiệu bắt lỗi “tự tin nhưng sai”. Thiếu I6 ⇒ bỏ w2, không giả vờ.</td>
+      </tr>
+      <tr>
+        <td class="mono">I7</td>
+        <td><b>AL config</b></td>
+        <td class="mono">TV5_ActiveLearning/configs/active_learning.yaml</td>
+        <td><span class="tag req">BẮT BUỘC</span></td>
+        <td>Xem §8 — không có giá trị mặc định ẩn cho <code>seed</code>, <code>budget_k</code>, <code>weights</code></td>
+        <td>Tham số thuộc về <b>chạy</b>, không nằm trong code.</td>
+      </tr>
+      <tr>
+        <td class="mono">I8</td>
+        <td><b>Dataset spec</b></td>
+        <td class="mono">TV5_ActiveLearning/configs/datasets.yaml</td>
+        <td><span class="tag req">BẮT BUỘC</span></td>
+        <td>Mô tả bộ dữ liệu: root, images/manifest, cột khóa, class map, split eval</td>
+        <td>Đây là điểm mở rộng: thêm bộ mới = thêm 1 entry YAML.</td>
+      </tr>
+      <tr>
+        <td class="mono">I9</td>
+        <td><b>Eval có nhãn (calibration)</b></td>
+        <td class="mono">dataset/val/images + dataset/val/labels</td>
+        <td><span class="tag opt">TÙY CHỌN</span><br><span class="tag rec">KHUYẾN NGHỊ</span></td>
+        <td>YOLO 5 cột, đúng 6 class (đã lọc sẵn)</td>
+        <td>Dùng để <b>kiểm chứng</b> ranking (đo recall lỗi) và <b>calibrate</b> trọng số. <b>Không</b> dùng <code>test</code>.</td>
+      </tr>
+      <tr>
+        <td class="mono">I10</td>
+        <td><b>Scores vòng trước</b></td>
+        <td class="mono">artifacts/hardcases/round_{N-1}/scores.csv</td>
+        <td><span class="tag opt">TÙY CHỌN</span></td>
+        <td>Cùng schema §3.2</td>
+        <td>Để (a) loại ảnh đã chọn trước, (b) đo “model đòi ở chỗ mới” — bằng chứng vòng lặp có ích.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>2.2 Quy tắc lọc pool — đọc từ manifest, không đoán</h3>
+  <p>
+    Tập ứng viên <b>không</b> phải “mọi ảnh trong thư mục pool”. Nó là tập con được xác định bằng 3 điều kiện
+    đồng thời trên manifest:
+  </p>
+  <pre><code><span class="c"># eligible(image) :=</span>
+<span class="k">AND</span> row.base_split    == <span class="s">"pool"</span>          <span class="c"># thuộc kho pool</span>
+<span class="k">AND</span> row.active_split  == <span class="s">"pool"</span>          <span class="c"># CHƯA bị chọn ở vòng nào</span>
+<span class="k">AND</span> row.label_status  == <span class="s">"unlabeled"</span>     <span class="c"># chưa có nhãn người</span>
+<span class="k">AND</span> row.image_id <span class="k">not in</span> previous_selection  <span class="c"># phòng chọn lại</span></code></pre>
+
+  <div class="callout danger">
+    <b>Lưu ý dữ liệu hiện tại.</b> Trong manifest phát hành <code>data-v1.0.0</code>, cột <code>selected_round</code> đang rỗng và
+    <code>active_split</code> trùng <code>base_split</code> cho mọi dòng (chưa có round nào được release).
+    Vì vậy bộ lọc ở vòng 1 rút gọn còn: <code>base_split=="pool" AND label_status=="unlabeled"</code> ⇒ <b>74.860 ảnh</b>.
+    Từ vòng 2 trở đi, <code>04_update_al_round.py</code> của TV1 sẽ cập nhật <code>active_split</code> ⇒ bộ ứng viên tự thu hẹp đúng.
+    <b>Không</b> được tự sửa manifest để “giả lập” thu hẹp.
+  </div>
+
+  <h3>2.3 Xác thực (validation) đầu vào — thứ tự kiểm tra</h3>
+  <table>
+    <thead><tr><th>#</th><th>Kiểm tra</th><th>Điều kiện đạt</th><th>Hành động khi fail</th></tr></thead>
+    <tbody>
+      <tr><td>V1</td><td>Taxonomy hợp lệ</td><td>status=CONFIRMED, đúng 6 class, alias không nhập nhằng</td><td>abort — lỗi cấu hình nhóm</td></tr>
+      <tr><td>V2</td><td>Hash taxonomy khớp split</td><td><code>sha256(classes.json) == split.taxonomy_sha256</code></td><td>abort — có thể đã đổi taxonomy giữa chừng</td></tr>
+      <tr><td>V3</td><td>Audit base còn PASS</td><td><code>split.audit.status == "PASS"</code></td><td>abort — dữ liệu gốc chưa qua cổng chất lượng</td></tr>
+      <tr><td>V4</td><td>Manifest toàn vẹn</td><td>số dòng == <code>split.base_total</code>, <code>image_id</code> unique</td><td>abort</td></tr>
+      <tr><td>V5</td><td>Ảnh tồn tại &amp; khớp md5</td><td>spot-check 1% ngẫu nhiên + toàn bộ ảnh được chọn</td><td>abort nếu lệch — dữ liệu hỏng</td></tr>
+      <tr><td>V6</td><td>Checkpoint nạp được &amp; đúng schema</td><td><code>model.names</code> khớp 6 class theo đúng thứ tự</td><td>abort — pre-label sẽ sai class</td></tr>
+      <tr><td>V7</td><td>Checkpoint đúng vòng</td><td><code>metrics.json</code> cùng <code>round</code> với yêu cầu</td><td>abort — tránh “model coupling” sai vòng</td></tr>
+      <tr><td>V8</td><td>Cấu hình AL hợp lệ</td><td>seed là int, budget_k &gt; 0, tổng trọng số &gt; 0, quota ≤ budget_k</td><td>abort</td></tr>
+      <tr><td>V9</td><td>Đủ ảnh ứng viên</td><td>|eligible| ≥ budget_k</td><td>abort hoặc hạ K (cần nhóm chốt)</td></tr>
+      <tr><td>V10</td><td>Không lẫn test/eval</td><td>không image_id nào thuộc base_split ∈ {test, val}</td><td>abort — vi phạm nguyên tắc đánh giá</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ═══════════════ 3 ═══════════════ -->
+<section id="s3">
+  <div class="sec-head"><span class="sec-num gold">03</span><h2>Hợp đồng OUTPUT — đặc tả chi tiết</h2></div>
+  <p class="sec-lead">
+    Đầu ra của Mục 5 được chia làm 2 nhóm: <b>gói bàn giao</b> (đi qua DVC, sang TV1 → TV2/TV3)
+    và <b>bằng chứng đo lường</b> (đi vào báo cáo cuối). Mọi file đều phải <b>tái lập được</b> từ cùng đầu vào + cùng seed.
+  </p>
+
+  <h3>3.1 Cây thư mục đầu ra</h3>
+  <pre><code>artifacts/hardcases/round_1/            <span class="c"># đặt tên theo số vòng, không theo ngày</span>
+├── selected_images.csv     <span class="c"># BẮT BUỘC — TV1 đưa vào script 04</span>
+├── scores.csv              <span class="c"># BẮT BUỘC — điểm của MỌI ảnh pool, kèm lý do</span>
+├── mining_report.md        <span class="c"># BẮT BUỘC — giải trình phương pháp + top-5 + giới hạn</span>
+├── rankings/round_1_full.csv   <span class="c"># TUỲ CHỌN — xếp hạng đầy đủ 74.860 dòng</span>
+├── scores_raw.parquet          <span class="c"># KHUYẾN NGHỊ — cache điểm thô, re-rank không cần inference lại</span>
+├── calibration.json            <span class="c"># KHUYẾN NGHỊ — kết quả kiểm chứng trên val</span>
+└── run_meta.json               <span class="c"># KHUYẾN NGHỊ — provenance đầy đủ cho tái lập</span></code></pre>
+
+  <div class="callout warn">
+    <b>Không</b> đặt file trong <code>TV5_ActiveLearning/outputs/</code> rồi để đó. <code>.gitignore</code> của repo chặn
+    <code>/outputs/</code> và toàn bộ đuôi <code>.csv</code>/<code>.txt</code>/<code>.jpg</code>. Quy ước phát hành là
+    <code>artifacts/</code> (DVC track, không Git). Nếu cần file tạm thì dùng <code>TV5_ActiveLearning/outputs/</code>,
+    nhưng phải copy sang <code>artifacts/</code> trước khi bàn giao.
+  </div>
+
+  <h3>3.2 <code>selected_images.csv</code> — hợp đồng với TV1 (quan trọng nhất)</h3>
+  <p>
+    Đây là file <b>duy nhất</b> mà TV1 đọc và đưa vào <code>scripts/04_update_al_round.py</code>. Ràng buộc do
+    chính script đặt ra rất chặt — nếu sai một dòng là vòng release fail.
+  </p>
+  <table>
+    <thead><tr><th>Cột</th><th>Kiểu</th><th>Bắt buộc</th><th>Quy tắc</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">image_id</td><td>str</td><td><span class="tag req">BẮT BUỘC</span></td>
+        <td>
+          Tên file ảnh gốc của BDD, <b>đuôi <code>.jpg</code></b>, <b>chữ thường</b> (chuẩn hoá <code>casefold</code>),<br>
+          <b>không chứa đường dẫn</b>, <b>không trùng lặp</b>.<br>
+          Ví dụ hợp lệ: <code>0000f77c-6257be58.jpg</code>
+        </td></tr>
+    </tbody>
+  </table>
+  <p class="small">Được kiểm tra tự động bởi <code>selected_names()</code> trong <code>scripts/04_update_al_round.py</code>:
+  nếu rỗng, có trùng, có dấu <code>/</code>, hoặc không kết thúc bằng <code>.jpg</code> ⇒ <code>ValueError</code>.</p>
+
+  <pre><code><span class="c"># ví dụ nội dung (thứ tự KHÔNG quan trọng, nhưng nên sort theo image_id)</span>
+image_id
+0000f77c-6257be58.jpg
+0000f77c-62c2a288.jpg
+...</code></pre>
+
+  <div class="callout danger">
+    <b>Ràng buộc chọn trọn nhóm rò rỉ.</b> Script 04 kiểm tra rằng mọi ảnh còn khả dụng cùng
+    <code>group_id</code> với ảnh đã chọn đều phải nằm trong selection. Với pool hiện tại chỉ có <b>142 nhóm đa ảnh</b>
+    (324 ảnh), nên chi phí rất nhỏ — nhưng đây là điều kiện <b>pass/fail</b>, không phải khuyến nghị.
+    Thiết kế ở §7.5 đã xử lý tự động bằng <b>group expansion</b>.
+  </div>
+
+  <h3>3.3 <code>scores.csv</code> — điểm của MỌI ảnh pool</h3>
+  <p>
+    Không chỉ ảnh được chọn. Lý do: (a) cần tái lập thứ hạng, (b) cần đo “model đòi ở chỗ mới” giữa các vòng,
+    (c) <code>index.html</code> cảnh báo đúng: một batch chỉ có “một con số vô danh” thì không ai tin.
+  </p>
+  <table>
+    <thead><tr><th>Nhóm</th><th>Cột</th><th>Ý nghĩa</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="3"><b>Định danh</b></td>
+        <td class="mono">image_id</td><td>khóa chính, khớp manifest</td></tr>
+      <tr><td class="mono">group_id</td><td>nhóm rò rỉ (pHash component)</td></tr>
+      <tr><td class="mono">scene, timeofday, weather</td><td>metadata ngữ cảnh từ manifest</td></tr>
+
+      <tr><td rowspan="6"><b>Tín hiệu T1</b><br><span class="small">uncertainty</span></td>
+        <td class="mono">unc_margin_max</td><td><b>max</b> margin trong ảnh: max(1-(p1-p2)) — tín hiệu chính</td></tr>
+      <tr><td class="mono">unc_margin_sum</td><td>tổng margin các box — chẩn đoán mật độ khó</td></tr>
+      <tr><td class="mono">unc_margin_mean</td><td>trung bình margin — tham chiếu (Probst: mean kém)</td></tr>
+      <tr><td class="mono">unc_entropy_max</td><td>entropy lớp nhất — tham chiếu (Probst: entropy kém hơn random)</td></tr>
+      <tr><td class="mono">unc_leastconf_max</td><td>1 - p_max — tương đương “least confidence”</td></tr>
+      <tr><td class="mono">n_pred</td><td>số box dự đoán sau NMS (0 = ảnh không có tín hiệu)</td></tr>
+
+      <tr><td rowspan="4"><b>Tín hiệu T2</b><br><span class="small">disagreement</span></td>
+        <td class="mono">disagree_box</td><td>số box của model A <b>không</b> khớp box nào của model B</td></tr>
+      <tr><td class="mono">disagree_cls</td><td>số box khớp vị trí nhưng <b>sai class</b></td></tr>
+      <tr><td class="mono">disagree_iou</td><td>1 - mean IoU của các cặp khớp (0 = hai model giống nhau)</td></tr>
+      <tr><td class="mono">disagree_available</td><td>0/1 — 0 nghĩa là không có model thứ hai, <b>không</b> được giả định = 0</td></tr>
+
+      <tr><td rowspan="3"><b>Tín hiệu T3</b><br><span class="small">vật thể nhỏ</span></td>
+        <td class="mono">n_small</td><td>số box có diện tích &lt; ngưỡng <code>small_area_px</code></td></tr>
+      <tr><td class="mono">small_ratio</td><td>n_small / n_pred</td></tr>
+      <tr><td class="mono">min_box_area_px</td><td>diện tích box nhỏ nhất</td></tr>
+
+      <tr><td rowspan="3"><b>Tín hiệu T4</b><br><span class="small">class hiếm</span></td>
+        <td class="mono">classes_pred</td><td>danh sách class id dự đoán (pipe-separated)</td></tr>
+      <tr><td class="mono">n_rare_class</td><td>số box thuộc class hiếm theo <code>rare_classes</code></td></tr>
+      <tr><td class="mono">rare_weight</td><td>trọng số class hiếm đã dùng để tính điểm</td></tr>
+
+      <tr><td rowspan="2"><b>Tín hiệu T5</b><br><span class="small">ngữ cảnh</span></td>
+        <td class="mono">context_hard</td><td>0/1 — thuộc lát ngữ cảnh khó (night/rainy/foggy/snowy)</td></tr>
+      <tr><td class="mono">context_score</td><td>điểm ngữ cảnh đã chuẩn hoá 0–1</td></tr>
+
+      <tr><td rowspan="4"><b>Kết quả</b></td>
+        <td class="mono">score</td><td><b>điểm tổng hợp cuối cùng</b> (0–1, đã chuẩn hoá)</td></tr>
+      <tr><td class="mono">rank</td><td>thứ hạng toàn pool (1 = cao nhất)</td></tr>
+      <tr><td class="mono">selected</td><td>0/1 — có nằm trong batch vòng này không</td></tr>
+      <tr><td class="mono">reason</td><td><b>chuỗi lý do đọc được</b>, ví dụ:<br><code>margin=0.61(3box) | disagree=2miss,1cls | small=0.33 | ctx=night,rainy | cls=bus,pedestrian</code></td></tr>
+
+      <tr><td rowspan="4"><b>Provenance</b></td>
+        <td class="mono">model_id, ckpt_sha256</td><td>model nào, tệp nào</td></tr>
+      <tr><td class="mono">model2_id, model2_sha256</td><td>model thứ hai (nếu dùng)</td></tr>
+      <tr><td class="mono">score_def_version</td><td>phiên bản định nghĩa điểm (vd <code>al-score-v1.2</code>)</td></tr>
+      <tr><td class="mono">config_sha256, taxonomy_sha256, seed, imgsz, conf_thresh, nms_iou, scored_at</td><td>tham số &amp; mốc thời gian</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout ok">
+    <b>Vì sao provenance phải nằm trong file, không nằm trong báo cáo.</b>
+    Slide “Model Coupling” cảnh báo: “annotated data often outlives models”. Sau 6 tháng, khi TV4 đổi
+    <code>yolo26n → yolo26s</code>, không ai giải thích được vì sao ảnh đó được chọn.
+    <code>score_def_version + ckpt_sha256 + config_sha256</code> là câu trả lời đó, và là điều kiện để <b>re-rank</b>
+    batch cũ bằng model mới mà không cần gán lại.
+  </div>
+
+  <h3>3.4 <code>mining_report.md</code> — cấu trúc bắt buộc</h3>
+  <table>
+    <thead><tr><th>#</th><th>Mục</th><th>Nội dung tối thiểu</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Tóm tắt vòng</td><td>dataset, round, model, K, số ảnh pool, thời gian chạy</td></tr>
+      <tr><td>2</td><td>Phương pháp</td><td>công thức điểm, từng tín hiệu, trọng số, hàm tổng hợp, guardrail, quota</td></tr>
+      <tr><td>3</td><td>Tham số</td><td>bảng key–value (copy từ config, không ghi tay)</td></tr>
+      <tr><td>4</td><td><b>Giải trình top-5</b></td><td><b>bắt buộc</b> — vì sao 5 ảnh #1 đáng gán nhất (xem §7.7)</td></tr>
+      <tr><td>5</td><td>Bảng top-50</td><td>rank, image_id, score, reason rút gọn — phục vụ Lab #08</td></tr>
+      <tr><td>6</td><td>Coverage</td><td>phân bố class &amp; scene/timeofday/weather của batch vs pool; số ảnh bị guardrail loại</td></tr>
+      <tr><td>7</td><td>Kiểm chứng</td><td>kết quả calibration trên <code>val</code> (recall lỗi, tương quan điểm–lỗi)</td></tr>
+      <tr><td>8</td><td>Giới hạn &amp; rủi ro</td><td>model coupling, cold start, collective outlier, thiếu sequence_id</td></tr>
+      <tr><td>9</td><td>Tái lập</td><td>lệnh chạy lại, seed, phiên bản, hash đầu vào</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.5 Bảng tổng hợp: Input ↔ Output ↔ Người dùng</h3>
+  <table>
+    <thead><tr><th>Đầu ra</th><th>Đi vào</th><th>Đi ra</th><th>Chủ sở hữu tiếp theo</th><th>Bắt buộc?</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">selected_images.csv</td><td>I1–I7</td><td>TV1 (<code>04_update_al_round.py</code>) → TV2/TV3</td><td>TV1</td><td><span class="tag req">CÓ</span></td></tr>
+      <tr><td class="mono">scores.csv</td><td>I1–I7, I10</td><td>TV3 (QC), báo cáo cuối, tái lập</td><td>TV5 + TV1</td><td><span class="tag req">CÓ</span></td></tr>
+      <tr><td class="mono">mining_report.md</td><td>I1–I9</td><td>Ban giám khảo, báo cáo M50</td><td>TV5</td><td><span class="tag req">CÓ</span></td></tr>
+      <tr><td class="mono">scores_raw.parquet</td><td>I1–I5</td><td>TV5 (re-rank vòng sau), TV4 (train thử)</td><td>TV5</td><td><span class="tag rec">NÊN</span></td></tr>
+      <tr><td class="mono">calibration.json</td><td>I9</td><td>Báo cáo (chứng minh ranking có ý nghĩa)</td><td>TV5</td><td><span class="tag rec">NÊN</span></td></tr>
+      <tr><td class="mono">run_meta.json</td><td>I1–I8</td><td>Tái lập, audit</td><td>TV5</td><td><span class="tag rec">NÊN</span></td></tr>
+      <tr><td class="mono">đề xuất danh sách nghi vấn</td><td>round đã QC</td><td>TV3 (ưu tiên review)</td><td>TV5 → TV3</td><td><span class="tag opt">TUỲ</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="brief">
+    <div class="bf-head"><span class="dot"></span><span>Điều TV5 không xuất</span></div>
+    <p style="margin:0">
+      Không xuất nhãn, không xuất GT, không xuất file ảnh trong gói kết quả, không xuất mAP (việc của TV4),
+      không sửa manifest, không chạy script 04. Gói bàn giao chỉ chứa <b>con trỏ + số + lý do</b>.
+    </p>
+  </div>
+</section>
+
+<!-- ═══════════════ 4 ═══════════════ -->
+<section id="s4">
+  <div class="sec-head"><span class="sec-num violet">04</span><h2>Kiến trúc tổng thể (không phụ thuộc dataset)</h2></div>
+  <p class="sec-lead">
+    Mục 5 được thiết kế theo nguyên tắc <b>“1 code – N bộ dữ liệu”</b>: toàn bộ tri thức về một bộ dữ liệu
+    nằm trong <b>một entry YAML</b>; thêm bộ mới = thêm entry, <b>không sửa code</b>.
+  </p>
+
+  <div class="grid3">
+    <div class="card">
+      <h4 style="color:var(--accent)">Tầng 1 · Adapter</h4>
+      <p>Chuẩn hoá mọi bộ dữ liệu về một <code>SampleView</code> thống nhất: ảnh, manifest, nhãn (nếu có), metadata ngữ cảnh, nhóm rò rỉ.</p>
+      <p class="mono" style="font-size:12px;color:var(--txt-faint)">manifest_csv · coco · fiftyone · generic_csv</p>
+    </div>
+    <div class="card">
+      <h4 style="color:var(--accent-2)">Tầng 2 · Scoring</h4>
+      <p>Mỗi tín hiệu là một <code>Scorer</code> độc lập, nhận <code>Predictions</code> + <code>Sample</code> → trả về điểm &amp; giải thích. Không tín hiệu nào biết về tín hiệu khác.</p>
+      <p class="mono" style="font-size:12px;color:var(--txt-faint)">uncertainty · disagreement · small_object · rare_class · context · diversity</p>
+    </div>
+    <div class="card">
+      <h4 style="color:var(--gold)">Tầng 3 · Selection</h4>
+      <p>Ghép điểm → áp guardrail → áp quota → mở rộng theo nhóm → xếp hạng → cắt K. Đây là tầng <b>quyết định</b>, không phải tầng tính toán.</p>
+      <p class="mono" style="font-size:12px;color:var(--txt-faint)">aggregate · guardrail · quota · group_expand · rank · select</p>
+    </div>
+  </div>
+
+  <h3>4.1 Nguyên tắc thiết kế (5 luật)</h3>
+  <table>
+    <thead><tr><th>#</th><th>Luật</th><th>Hệ quả cụ thể</th></tr></thead>
+    <tbody>
+      <tr><td>R1</td><td><b>Code không chứa tên bộ dữ liệu</b></td><td>Không có <code>"bdd100k"</code> hay <code>"pool"</code> rải rác trong module. Mọi tên đến từ config.</td></tr>
+      <tr><td>R2</td><td><b>Sinh ở đâu, đọc ở đó</b></td><td>Mỗi sản phẩm được ghi bởi đúng một module và đọc lại bởi đúng một module khác.</td></tr>
+      <tr><td>R3</td><td><b>Deterministic</b></td><td>Cùng input + cùng config + cùng seed ⇒ bit-for-bit giống nhau. Mọi vòng lặp phải <code>sorted</code>.</td></tr>
+      <tr><td>R4</td><td><b>Fail sớm, fail rõ</b></td><td>Validate toàn bộ input (I1–I10) <b>trước</b> khi tốn 1 phút GPU. Lỗi phải nêu <i>vi cái gì</i>, không chỉ “failed”.</td></tr>
+      <tr><td>R5</td><td><b>Tách scoring khỏi selection</b></td><td>Đổi thuật toán chọn <b>không</b> cần chạy lại inference. Đây là bài học lớn nhất của slide (“Scoring ≠ Sampling”).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.2 Sơ đồ phụ thuộc</h3>
+  <pre><code>active_learning/
+│
+├── config.py            <span class="c">◄── dataclass + loader + schema validation</span>
+├── adapters/            <span class="c">◄── TẦNG 1: chuẩn hoá bộ dữ liệu</span>
+│   ├── base.py              DatasetAdapter (ABC), SampleView, DatasetContext
+│   ├── manifest_csv.py      Adapter cho manifest dạng CSV (bộ hiện tại)
+│   ├── coco.py              Adapter cho COCO detection
+│   └── fiftyone_adapter.py  Adapter đọc dataset FiftyOne
+│
+├── inference/           <span class="c">◄── chạy model, giữ ma trận xác suất</span>
+│   ├── base.py              Detector ABC
+│   ├── ultralytics_det.py   YOLO26 / RT-DETR, forward thô + NMS tự quản lý
+│   └── cache.py             cache điểm thô theo (ckpt_sha, image_md5)
+│
+├── scoring/             <span class="c">◄── TẦNG 2: tín hiệu</span>
+│   ├── base.py              Scorer (ABC), ScoreResult(value, components, reason)
+│   ├── uncertainty.py       margin / entropy / least-confidence
+│   ├── disagreement.py      khớp Hungarian giữa 2 model
+│   ├── small_object.py      rủi ro vật thể nhỏ
+│   ├── rare_class.py        ưu tiên class hiếm
+│   ├── context.py           ngữ cảnh (night / bad weather)
+│   └── diversity.py         uniqueness (FiftyOne) hoặc metadata strata
+│
+├── selection/           <span class="c">◄── TẦNG 3: quyết định</span>
+│   ├── aggregate.py         cộng trọng số, chuẩn hoá
+│   ├── guardrails.py        loại ảnh vô nghĩa / ảnh bất khả thi
+│   ├── quota.py             ép quota class + ngữ cảnh
+│   ├── group_expand.py      mở rộng theo group_id (rò rỉ)
+│   └── select.py            pipeline chọn cuối
+│
+├── calibration.py       <span class="c">◄── kiểm chứng ranking trên tập có nhãn</span>
+├── reporting.py         <span class="c">◄── sinh mining_report.md</span>
+├── artifacts.py         <span class="c">◄── ghi/đọc gói artifacts/</span>
+└── cli.py               <span class="c">◄── entrypoint: python -m active_learning.cli ...</span></code></pre>
+</section>
+
+<!-- ═══════════════ 5 ═══════════════ -->
+<section id="s5">
+  <div class="sec-head"><span class="sec-num">05</span><h2>Cấu trúc thư mục &amp; cây module (trong repo hiện tại)</h2></div>
+  <p class="sec-lead">
+    Repo hiện tại dùng cấu trúc <b>thư mục theo vai trò</b> (<code>TV2_Prelabel</code>, <code>TV3_CVAT_QC</code>,
+    <code>TV4_Training</code>, <code>TV5_ActiveLearning</code>) với script ở <code>scripts/</code>, cấu hình ở <code>configs/</code>,
+    báo cáo ở <code>reports/</code>. Mục 5 giữ nguyên quy ước đó.
+  </p>
+
+  <pre><code>End-to-End-Human-in-the-Loop-Annotation-Lab/
+├── config/
+│   └── classes.json                  <span class="c"># 6 class — dùng chung toàn hệ (KHÔNG copy)</span>
+├── scripts/
+│   ├── common.py                     <span class="c"># hash, taxonomy, leakage_groups, csv/json io</span>
+│   ├── 01_validate_and_clean.py
+│   ├── 02_split_dataset.py
+│   ├── 03_check_leakage_and_stats.py
+│   ├── 04_update_al_round.py         <span class="c"># ← TV1 dùng file tao ra</span>
+│   └── preflight_dvc.py              <span class="c"># ← cổng chặn staged files</span>
+│
+└── TV5_ActiveLearning/               <span class="c"># ★ MỤC 5</span>
+    ├── configs/
+    │   ├── datasets.yaml             <span class="c"># đăng ký bộ dữ liệu (N bộ)</span>
+    │   └── active_learning.yaml      <span class="c"># tham số thuật toán cho vòng hiện tại</span>
+    ├── scripts/
+    │   ├── run_active_learning.py     <span class="c"># entrypoint duy nhất</span>
+    │   ├── re_rank.py                <span class="c"># đổi thuật toán chọn mà không inference lại</span>
+    │   ├── validate_selection.py      <span class="c"># kiểm tra selection khớp script 04</span>
+    │   └── calibration_report.py      <span class="c"># kiểm chứng trên val</span>
+    ├── active_learning/              <span class="c"># thư viện (dataset-agnostic)</span>
+    │   ├── __init__.py
+    │   ├── config.py
+    │   ├── adapters/{base,manifest_csv,coco,fiftyone_adapter}.py
+    │   ├── inference/{base,ultralytics_det,cache}.py
+    │   ├── scoring/{base,uncertainty,disagreement,small_object,rare_class,context,diversity}.py
+    │   ├── selection/{aggregate,guardrails,quota,group_expand,select}.py
+    │   ├── calibration.py
+    │   ├── reporting.py
+    │   ├── artifacts.py
+    │   └── cli.py
+    ├── evidence/                      <span class="c"># ảnh chụp màn hình, log chạy, log calibration</span>
+    ├── outputs/                       <span class="c"># file tạm (KHÔNG phát hành)</span>
+    └── reports/                       <span class="c"># bản nháp mining_report</span></code></pre>
+
+  <div class="callout">
+    <b>Vì sao thư viện nằm trong <code>TV5_ActiveLearning/active_learning/</code> chứ không phải <code>scripts/</code>?</b>
+    Vì nó <b>có import lẫn nhau</b> và sẽ lớn lên; <code>scripts/</code> giữ cho các tệp chạy một lần, dễ đọc,
+    dễ review. Quy ước “1 lệnh = 1 script” của repo vẫn giữ nguyên: <code>run_active_learning.py</code> là entrypoint.
+  </div>
+</section>
+
+<!-- ═══════════════ 6 ═══════════════ -->
+<section id="s6">
+  <div class="sec-head"><span class="sec-num green">06</span><h2>Luồng dữ liệu 8 bước (S6.0 → S6.7)</h2></div>
+  <p class="sec-lead">
+    Mỗi bước có <b>đọc từ</b> và <b>ghi ra</b> rõ ràng. Đây là bản đồ để tra cứu nhanh khi sửa code và để reviewer kiểm tra.
+  </p>
+
+  <table>
+    <thead><tr><th>Bước</th><th>Tên</th><th>Đọc từ</th><th>Ghi ra</th><th>Cổng chặn / ghi chú</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="mono">S6.0</td><td><b>Resolve</b><br><span class="small">config</span></td>
+        <td><code>datasets.yaml</code>, <code>active_learning.yaml</code></td>
+        <td><code>RunContext</code> (dataset_id, round, seed, paths, hashes)</td>
+        <td>V1–V4, V8: taxonomy, audit, config hợp lệ</td>
+      </tr>
+      <tr>
+        <td class="mono">S6.1</td><td><b>Resolve pool</b><br><span class="small">candidate set</span></td>
+        <td>manifest (I2) + split.json (I3)</td>
+        <td><code>PoolIndex</code> (image_id → manifest row, eligible mask)</td>
+        <td>V9, V10: đủ ảnh; không lẫn test/val; loại ảnh đã chọn</td>
+      </tr>
+      <tr>
+        <td class="mono">S6.2</td><td><b>Inference</b><br><span class="small">detect</span></td>
+        <td>ảnh pool + checkpoint (I5) + model thứ hai (I6)</td>
+        <td><code>scores_raw.parquet</code> / cache: boxes + <b>vector xác suất class</b> + logits</td>
+        <td>V6, V7. Đây là bước <b>đắt</b> nhất → cache theo (ckpt_sha, image_md5)</td>
+      </tr>
+      <tr>
+        <td class="mono">S6.3</td><td><b>Score</b><br><span class="small">tín hiệu</span></td>
+        <td>raw predictions + manifest metadata</td>
+        <td>bảng tín hiệu theo ảnh (T1…T6) + lý do từng thành phần</td>
+        <td>Chạy <b>sau</b> S6.2, <b>trước</b> S6.4. Không phụ thuộc bước chọn</td>
+      </tr>
+      <tr>
+        <td class="mono">S6.4</td><td><b>Aggregate</b><br><span class="small">gộp điểm</span></td>
+        <td>bảng tín hiệu + trọng số</td>
+        <td><code>score</code> 0–1 đã chuẩn hoá</td>
+        <td>Chuẩn hoá <b>theo từng tín hiệu</b> (rank-based) để trọng số có nghĩa</td>
+      </tr>
+      <tr>
+        <td class="mono">S6.5</td><td><b>Guardrail</b><br><span class="small">lọc rác</span></td>
+        <td>score + nguyên nhân</td>
+        <td>mask <code>eligible_after_guard</code> + lý do loại</td>
+        <td>Loại ảnh vô nghĩa, ảnh bất khả thi; đánh dấu <code>needs_senior_review</code></td>
+      </tr>
+      <tr>
+        <td class="mono">S6.6</td><td><b>Quota + group expand</b><br><span class="small">cân bằng</span></td>
+        <td>tập còn lại + manifest</td>
+        <td>tập ứng viên cân bằng + <b>đóng</b> theo group_id</td>
+        <td>Điều kiện pass/fail của script 04. Bao nhiêu ảnh thêm cũng phải ghi ra</td>
+      </tr>
+      <tr>
+        <td class="mono">S6.7</td><td><b>Rank &amp; select</b><br><span class="small">cắt K</span></td>
+        <td>tập ứng viên</td>
+        <td><code>selected_images.csv</code> + <code>scores.csv</code> + <code>mining_report.md</code></td>
+        <td>Deterministic: sort (score desc, image_id asc)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>6.1 Tác vụ phụ (không nằm trên đường chính)</h3>
+  <table>
+    <thead><tr><th>Tác vụ</th><th>Khi nào chạy</th><th>Vì sao</th></tr></thead>
+    <tbody>
+      <tr><td><code>calibrate</code></td><td>sau S6.3, trên tập có nhãn (I9)</td><td>Chứng minh điểm AL thực sự tương quan với lỗi model; hiệu chỉnh trọng số. Không dùng <code>test</code>.</td></tr>
+      <tr><td><code>re_rank</code></td><td>đổi thuật toán/quota giữa chừng</td><td>Dùng lại <code>scores_raw</code> ⇒ không cần inference lại (tiết kiệm hàng giờ GPU).</td></tr>
+      <tr><td><code>validate_selection</code></td><td>trước khi push DVC</td><td>Mô phỏng đúng kiểm tra của <code>04_update_al_round.py</code> để bắt lỗi ngay trên máy TV5.</td></tr>
+      <tr><td><code>handoff</code></td><td>trước khi gửi TV1</td><td>Sinh sẵn lệnh <code>dvc add/push</code>, kiểm tra staged-guard, in checklist.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ═══════════════ 7 ═══════════════ -->
+<section id="s7">
+  <div class="sec-head"><span class="sec-num">07</span><h2>Đặc tả thuật toán: scoring → guardrail → selection</h2></div>
+
+  <h3>7.1 Vấn đề kỹ thuật then chốt: YOLO26 không trả vector xác suất</h3>
+  <div class="brief danger">
+    <div class="bf-head"><span class="dot"></span><span>Rủi ro âm thầm — sẽ làm hỏng toàn bộ tín hiệu uncertainty</span></div>
+    <p>
+      Slide bài giảng yêu cầu <b>margin sampling (p₁−p₂)</b> và <b>entropy (−Σ P log P)</b>.
+      Nhưng với Ultralytics:
+    </p>
+    <ul style="margin:10px 0 0">
+      <li><code>model.predict()</code> trả <code>boxes.data = [x1,y1,x2,y2,conf,cls]</code> — chỉ có xác suất của class <b>được chọn</b>, không có vector đầy đủ ⇒ <b>không tính được margin hay entropy</b>.</li>
+      <li>Đường <b>NMS-free</b> của YOLO26 (<code>nms=False</code>, one-to-one head) trả <code>(N, 300, 6)</code> — cũng chỉ có <code>conf</code> + <code>cls</code>.</li>
+      <li>Hiện tượng <b>overconfidence</b>: detector YOLO hiện đại cho <code>conf</code> &gt; 0.9 ở phần lớn box ⇒ margin gần 0 ⇒ phân biệt kém giữa ảnh dễ và ảnh khó.</li>
+    </ul>
+    <p style="margin-bottom:0">
+      <b>⇒ Bắt buộc phải tự forward + tự NMS</b> để giữ ma trận xác suất class. Và đánh đổi:
+      bản export OpenVINO / NMS-free chỉ dùng cho <b>pre-label</b> của TV2, <b>không</b> dùng cho bước scoring của TV5.
+    </p>
+  </div>
+
+  <pre><code><span class="c"># inference/ultralytics_det.py — trích xuất ma trận xác suất (YOLO26 one-to-many head)</span>
+<span class="k">from</span> ultralytics <span class="k">import</span> YOLO
+<span class="k">import</span> torch
+<span class="k">from</span> torchvision.ops <span class="k">import</span> batched_nms
+
+<span class="k">def</span> <span class="n">forward_with_probs</span>(model: YOLO, imgs, imgsz: int, conf_thresh: float, iou_thresh: float):
+    <span class="c">"""
+    Trả về cho mỗi ảnh:
+      boxes  : (N,4) xyxy ở toạ độ pixel
+      probs  : (N,C) xác suất class đầy đủ  ← thứ BỘT ĐƯỢC mất nếu dùng predict()
+      scores : (N,)  xác suất của class đã gán
+    """
+    model.eval()
+    <span class="k">with</span> torch.inference_mode():
+        out = model.model(imgs)          <span class="c"># head one-to-many: (B, 4+nc, A)</span>
+        x = out[0] <span class="k">if</span> isinstance(out, (list, tuple)) <span class="k">else</span> out
+        <span class="c"># YOLO26 đã bỏ DFL ⇒ xywh đã decode sẵn, không cần dist2bbox</span>
+        xywh, cls_logits = x[:, :4, :], x[:, 4:, :]
+        probs_all = cls_logits.softmax(dim=1)              <span class="c"># (B, C, A)</span>
+        <span class="c"># decode xywh → xyxy, đưa về toạ độ ảnh gốc (letterbox inverse)</span>
+        keep = probs_all.max(dim=1).values &gt; conf_thresh  <span class="c"># (B, A)</span>
+        <span class="c"># ... chuẩn hoá xywh theo letterbox, ghép (xyxy, probs)</span>
+        <span class="c"># ... tự NMS: torchvision.ops.batched_nms(boxes, scores, idxs, iou_thresh)</span>
+    <span class="k">return</span> boxes, probs_all, scores</code></pre>
+
+  <div class="callout warn">
+    <b>Đừng dùng <code>conf</code> làm proxy cho uncertainty.</b>
+    Nếu chỉ có <code>conf</code>, hãy dùng <code>1 − conf</code> như một <i>tín hiệu thay thế</i> và <b>ghi rõ</b> trong báo cáo
+    rằng đó là xấp xỉ của least-confidence, không phải margin. Tốt hơn: chạy thẳng trên Kaggle GPU để có ma trận xác suất thật.
+  </div>
+
+  <h3>7.2 Tín hiệu T1 — Uncertainty (box-level → image-level)</h3>
+  <table>
+    <thead><tr><th>Phép đo</th><th>Công thức</th><th>Khi nào dùng</th></tr></thead>
+    <tbody>
+      <tr><td><b>Margin</b> <span class="tag rec">MẶC ĐỊNH</span></td>
+        <td class="mono">x(i) = 1 − (p₁ − p₂)</td>
+        <td>Bắt nhầm lẫn <b>cặp class cụ thể</b> (bus↔truck, pedestrian↔car). Hợp với việc model đã học được nhưng còn bận rộn.</td></tr>
+      <tr><td>Least-confidence</td>
+        <td class="mono">x(i) = 1 − p_max</td>
+        <td>Khi chỉ có 1 điểm confidence (fallback khi không lấy được vector xác suất).</td></tr>
+      <tr><td>Entropy</td>
+        <td class="mono">x(i) = −Σ P log P</td>
+        <td>Chỉ khi schema có nhiều class ngang cấp. Với 6 class &amp; detector hiện đại, thường <b>kém hơn margin</b>.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="brief">
+    <div class="bf-head"><span class="dot"></span><span>Hàm tổng hợp (score aggregation) — quyết định then chốt</span></div>
+    <p>Mỗi ảnh có nhiều box nhưng CVAT giao việc theo ảnh ⇒ phải gộp. Slide trích hai nghiên cứu <b>trái chiều</b>:</p>
+    <ul>
+      <li><b>Brust et al. (VISAPP 2019)</b>: <code>SUM</code> tốt nhất.</li>
+      <li><b>Probst et al. (2022)</b>: <code>MARGIN + MAX</code> tốt nhất; <code>MEAN</code> làm giảm mạnh; <code>ENTROPY</code> còn kém hơn random.</li>
+    </ul>
+    <p><b>Chọn cho project này: <code>MAX</code> làm mặc định.</b> Lý do riêng của bộ dữ liệu:</p>
+    <ul style="margin-bottom:0">
+      <li>Ảnh mật độ cao ở BDD100K thường là ảnh <b>đông xe máy/người đi xe</b> — mà những nhãn đó <b>đã bị loại khỏi taxonomy</b> (765.028 annotation ngoài taxonomy bị loại bỏ).</li>
+      <li>⇒ <code>SUM</code> sẽ kéo ảnh “rẻ/đắt” sai: nhiều box nhưng phần lớn không dùng được để train.</li>
+      <li><code>MAX</code> ưu tiên ảnh có <b>ít nhất một vật thể thực sự gây bối rối</b> — đúng nghĩa “hard case”.</li>
+    </ul>
+    <p style="margin-bottom:0" class="small">
+      Nhưng <code>SUM</code>/<code>MEAN</code> vẫn được tính và ghi vào <code>scores.csv</code> như <b>chẩn đoán phụ</b>:
+      nếu <code>SUM</code> và <code>MAX</code> xếp hạng gần giống nhau ⇒ mật độ không phải yếu tố chi phối ⇒ kết luận củng cố.
+    </p>
+  </div>
+
+  <h3>7.3 Tín hiệu T2 — Disagreement giữa 2 model (mạnh nhất)</h3>
+  <p>
+    Đây là tín hiệu bắt được loại lỗi mà uncertainty <b>không</b> bắt được: <b>model tự tin nhưng sai</b>
+    (conf 0.92 nhưng đổi class sai; hoặc bỏ sót một vật thể mà model khác thấy rõ).
+  </p>
+  <pre><code><span class="c"># scoring/disagreement.py — khớp Hungarian trên IoU, phạt sai class</span>
+<span class="k">def</span> <span class="n">disagreement</span>(boxes_a, probs_a, boxes_b, probs_b, iou_thresh=0.5):
+    <span class="c">"""
+    Trả về (n_missed, n_class_mismatch, 1 - mean_iou)
+    - Hungarian matching trên ma trận cost = 1 - IoU  (+ penalty nếu lệch class)
+    - box của A không match được ⇒ A bỏ sót (possible_missing)
+    - match được nhưng lệch class ⇒ mơ hồ class (khó về định danh)
+    """</span>
+    <span class="k">from</span> scipy.optimize <span class="k">import</span> linear_sum_assignment
+    iou = pairwise_iou(boxes_a, boxes_b)              <span class="c"># (Na, Nb)</span>
+    cost = 1.0 - iou
+    <span class="k">if</span> boxes_a <span class="k">and</span> boxes_b <span class="k">and</span> (probs_a <span class="k">is not None</span>):
+        cost = cost + class_mismatch_penalty * (cls_a[:, None] != cls_b[None, :])
+    r, c = linear_sum_assignment(cost)
+    matched = iou[r, c] &gt;= iou_thresh
+    n_missed   = len(boxes_a) - int(matched.sum())
+    n_cls_diff = int((cls_a[r[matched]] != cls_b[c[matched]]).sum())
+    mean_iou   = float(iou[r[matched]].mean()) <span class="k">if</span> matched.any() <span class="k">else</span> 0.0
+    <span class="k">return</span> n_missed, n_cls_diff, 1.0 - mean_iou</code></pre>
+
+  <div class="callout danger">
+    <b>Bẫy 6 class của BDD100K.</b> Nếu model thứ hai (RT-DETR) được train trên taxonomy <b>khác</b> — ví dụ COCO 80 class —
+    thì mọi “mismatch” sẽ là do <b>khác nhãn hệ thống</b>, không phải do mơ hồ. Trước khi dùng T2,
+    <b>phải</b> kiểm tra <code>model2.names</code> khớp đúng 6 class <b>theo cùng thứ tự</b>.
+    Cùng lý do: model thứ hai phải <b>không</b> dùng lại người gán cho cùng ảnh.
+  </div>
+
+  <h3>7.4 Tín hiệu T3 — Rủi ro vật thể nhỏ (đặc thù BDD100K)</h3>
+  <p>
+    Ở BDD100K, ảnh luôn đủ nét; điểm khó thật sự là <b>vật thể nhỏ</b> (biển báo xa 4–8 px, đèn giao thông xa)
+    và <b>vật thể bị che</b>. Đây là hiện thân đúng của “collective outlier” trong slide: ảnh mà người <b>không thể</b> gán
+    đúng ⇒ gán xong model cũng không học được ⇒ <b>không phải hard case đáng tiền</b>.
+  </p>
+  <pre><code>small_area_px      = 32        <span class="c"># ngưỡng mặc định (≈ 0,004% diện tích ảnh 1280×720)</span>
+unlearnable_ratio = 0.60      <span class="c"># &gt;60% box dưới ngưỡng ⇒ ảnh không gán nổi</span>
+no_signal_conf    = 0.05      <span class="c"># max conf toàn ảnh &lt; 5% ⇒ model "chết" trên ảnh</span></code></pre>
+
+  <h3>7.5 Tín hiệu T4 — Class hiếm &amp; T5 — Ngữ cảnh</h3>
+  <p>
+    Trên pool hiện tại, phân bố <b>ở mức ảnh</b>: car 98,9% · traffic sign 81,9% · traffic light 56,2% ·
+    pedestrian 31,7% · truck 27,0% · <b>bus 12,8%</b>. Bus chỉ có 9.597 ảnh ⇒ nếu không ép quota, bus sẽ không bao giờ được học.
+  </p>
+  <table>
+    <thead><tr><th>Ngữ cảnh</th><th>Tín hiệu</th><th>Ghi chú dữ liệu hiện tại</th></tr></thead>
+    <tbody>
+      <tr><td>Ngày/đêm</td><td><code>timeofday == night</code> (+ dawn/dusk)</td><td>night 29.854 ảnh (39,9%), daytime 39.397 (52,6%)</td></tr>
+      <tr><td>Thời tiết</td><td><code>weather ∈ {rainy, foggy, snowy}</code></td><td>rainy 5.449 · snowy 5.932 · foggy 132</td></tr>
+      <tr><td>Metadata lỗi</td><td><code>weather == undefined</code></td><td><b>8.704 ảnh (11,6%)</b> — không được coi là “khó”, cũng không được coi là “dễ”</td></tr>
+      <tr><td>Scene</td><td><code>tunnel</code>, <code>parking lot</code>, <code>gas stations</code></td><td>tunnel 143 · parking lot 402 · gas stations 33 — lát hiếm, giá trị cao</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.6 Tín hiệu T6 — Diversity</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>Phương án A — metadata strata (rẻ, luôn có)</h4>
+      <p>Phân tầng theo <code>scene × timeofday × weather</code> và giới hạn số ảnh mỗi lát. Không cần model, không cần embedding — chạy được ngay cả khi <b>chưa có checkpoint</b> (cold start).</p>
+      <p class="mono" style="font-size:12px;color:var(--txt-faint)">Mặc định cho bộ này</p>
+    </div>
+    <div class="card">
+      <h4>Phương án B — FiftyOne uniqueness (mạnh hơn)</h4>
+      <p><code>fob.compute_uniqueness(dataset)</code> — không cần nhãn, không cần model. Dùng embedding từ Model Zoo hoặc backbone YOLO26n. Normalize về [0,1].</p>
+      <p class="mono" style="font-size:12px;color:var(--txt-faint)">Nâng cấp khi đã có pipeline</p>
+    </div>
+  </div>
+
+  <div class="brief warn">
+    <div class="bf-head"><span class="dot"></span><span>Thực tế: quy tắc “frame cách nhau ≥ 3 giây” là không khả thi</span></div>
+    <p style="margin:0">
+      Slide đề xuất lọc frame cách nhau ≥3 giây để chống near-duplicate. Nhưng trong manifest hiện tại,
+      <code>sequence_id</code> <b>rỗng 100%</b> (0/79.860 ảnh có ID chuỗi) ⇒ không có mốc thời gian nào để so sánh.
+      Thay thế bằng <b><code>group_id</code></b> (pHash connected components, ngưỡng Hamming ≤ 4): pool có
+      <b>74.678 nhóm</b>, chỉ <b>142 nhóm đa ảnh</b> (tổng 324 ảnh), nhóm lớn nhất 9 ảnh.
+      ⇒ Rủi ro “chọn 500 frame giống hệt nhau” <b>không hiện thực</b> ở bộ dữ liệu này; đừng dồn công sức vào đó,
+      nhưng <b>vẫn phải giữ ràng buộc chọn trọn group</b> vì đó là điều kiện pass/fail của script 04.
+    </p>
+  </div>
+
+  <h3>7.7 Công thức điểm tổng hợp &amp; quy trình chọn</h3>
+  <pre><code><span class="c"># 1) Chuẩn hoá từng tín hiệu theo RANK trong pool (robust với scale khác nhau)</span>
+z_i = (rank_i - 1) / (N - 1)            <span class="c"># 0 = thấp nhất, 1 = cao nhất</span>
+
+<span class="c"># 2) Điểm tổng hợp</span>
+score(i) = w_unc · z(margin_max)
+         + w_dis · z(disagree)
+         + w_small · z(small_ratio)
+         + w_rare · z(rare_weight)
+         + w_ctx · z(context_score)
+         + w_div · z(diversity)
+         <span class="c"># w từ config; Σw &gt; 0; chuẩn hoá lại về [0,1]</span>
+
+<span class="c"># 3) Guardrail — loại ảnh không đáng gán</span>
+drop  if n_pred == 0 <span class="c"># ảnh không có tín hiệu: gán cũng vô nghĩa</span>
+drop  if max_conf &lt; no_signal_conf <span class="c"># model "chết" trên ảnh</span>
+flag  if small_ratio &gt; unlearnable_ratio <span class="c"># → needs_senior_review, không auto-gán</span>
+
+<span class="c"># 4) Quota — bảo đảm phủ class &amp; ngữ cảnh</span>
+quota_class:  bus ≥ 15% | traffic sign ≥ 20% | traffic light ≥ 15% | pedestrian ≥ 10%
+quota_context: night ≥ 20% | bad_weather ≥ 15% | undefined_weather ≤ 15%
+
+<span class="c"># 5) Group expansion — điều kiện pass/fail của script 04</span>
+selected ← selected ∪ { j : group_id(j) ∈ group_id(selected) }   <span class="c"># lấy TRỌN nhóm</span>
+
+<span class="c"># 6) Rank &amp; cut</span>
+sort by (score DESC, image_id ASC) → lấy K   <span class="c"># deterministic</span></code></pre>
+
+  <h3>7.8 Thứ tự áp quota vs group expansion — dễ sai</h3>
+  <div class="callout danger">
+    <b>Phải là: quota → group expand → (nếu vượt K thì cắt bằng rank) → kiểm tra lại quota.</b>
+    Nếu làm ngược (expand trước, quota sau) thì có thể vượt K hoặc quota lệch.
+    Ngoài ra: <b>ảnh thêm do group expansion không nằm trong quota</b> là bình thường và phải được ghi rõ trong báo cáo
+    (kèm cột <code>group_expanded=1</code>) để TV1 và TV3 không bất ngờ.
+  </div>
+
+  <h3>7.9 Mẫu giải trình top-5 (bắt buộc trong <code>mining_report.md</code>)</h3>
+  <p>Mỗi ảnh trong top-5 phải có một đoạn giải trình theo mẫu cố định — đây là yêu cầu của Lab #08 và là chỗ ban giám khảo soi:</p>
+  <pre><code><span class="c">### #1 — 0000f77c-6257be58.jpg</span>
+- <b>Model dự đoán</b>: bus(0.44), car(0.41), pedestrian(0.39) trên cùng một vùng ảnh → <b>margin thấp (0.03)</b>
+- <b>Model 2 (RT-DETR)</b>: không phát hiện bus; phát hiện 2 car mà YOLO26 bỏ sót ⇒ <b>disagree = 2 miss + 1 class mismatch</b>
+- <b>Vật thể nhỏ</b>: 2/7 box có diện tích &lt; 32px (biển báo ở 380m) ⇒ small_ratio = 0.29
+- <b>Ngữ cảnh</b>: night + rainy
+- <b>Kết luận</b>: ảnh chứa <b>bus ở xa trong đêm</b> — đúng loại lỗi mà model hiện tại bỏ sót hoàn toàn
+  (bus chỉ chiếm 12,8% pool ⇒ quota buộc phải có mẫu loại này). Người gán cần zoom để xác định bus/xe tải.
+- <b>Guardrail</b>: pass (n_pred=7, max_conf=0.61, small_ratio=0.29 &lt; 0.60)</code></pre>
+</section>
+
+<!-- ═══════════════ 8 ═══════════════ -->
+<section id="s8">
+  <div class="sec-head"><span class="sec-num">08</span><h2>Cấu hình: schema AL config &amp; dataset spec</h2></div>
+
+  <h3>8.1 <code>TV5_ActiveLearning/configs/datasets.yaml</code> — đăng ký bộ dữ liệu</h3>
+  <pre><code><span class="c"># Mỗi bộ dữ liệu = 1 entry. Thêm bộ mới KHÔNG cần sửa code.</span>
+seed: 42
+
+datasets:
+  - id: bdd100k_v1
+    adapter: manifest_csv                 <span class="c"># manifest_csv | coco | fiftyone</span>
+    root: dataset
+    pool_split: pool                       <span class="c"># giá trị active_split của tập chưa gán</span>
+    images_dir: images
+    manifest: metadata/data_manifest.csv
+    manifest_key: image_id
+    split_config: metadata/split.json
+    taxonomy: config/classes.json
+
+    <span class="c"># cột định danh &amp; ràng buộc</span>
+    id_column: image_id
+    group_column: group_id                <span class="c"># nhóm rò rỉ (nếu không có → tự hash theo image)</span>
+    md5_column: md5
+    context_columns: [scene, timeofday, weather]
+
+    <span class="c"># tập có nhãn dùng để calibration (KHÔNG dùng test)</span>
+    eval_split: val
+    eval_labels_dir: labels
+
+    <span class="c"># thuộc tính riêng của bộ (ảnh hưởng ngưỡng)</span>
+    image_size: [1280, 720]
+    small_area_px: 32
+    exclude_splits: [test, val]</code></pre>
+
+  <h3>8.2 <code>TV5_ActiveLearning/configs/active_learning.yaml</code> — tham số vòng</h3>
+  <pre><code>run_id: bdd100k_r1
+dataset_id: bdd100k_v1
+round: 1
+seed: 42
+
+models:
+  primary:
+    path: artifacts/models/round_0/best.pt
+    id: yolo26n-bdd100k-r0
+    imgsz: 640
+    conf_thresh: 0.05          <span class="c"># thấp: cần thấy box yếu để tính margin</span>
+    iou_thresh: 0.50           <span class="c"># NMS — do TV5 tự chạy</span>
+    device: cpu
+  secondary:
+    path: artifacts/models/round_0/rtdetr_best.pt
+    id: rtdetr-bdd100k-r0
+    enabled: true
+    class_map: {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5}   <span class="c"># PHẢI khớp 6 class</span>
+
+budget:
+  k: 2000                    <span class="c"># số ảnh gán trong vòng này</span>
+  control_random: 300        <span class="c"># nhóm đối chứng random cùng budget (để có ΔmAP)</span>
+
+scoring:
+  weights:
+    uncertainty: 0.35
+    disagreement: 0.30
+    small_object: 0.15
+    rare_class: 0.10
+    context: 0.05
+    diversity: 0.05
+  aggregation: max            <span class="c"># max | sum | mean  (max = mặc định, xem §7.2)</span>
+  box_measure: margin         <span class="c"># margin | leastconf | entropy</span>
+  normalise: rank
+
+guardrails:
+  min_predictions: 1
+  no_signal_conf: 0.05
+  unlearnable_small_ratio: 0.60
+  drop_empty: true
+
+quotas:
+  classes: {bus: 0.15, traffic_sign: 0.20, traffic_light: 0.15, pedestrian: 0.10}
+  context: {night: 0.20, bad_weather: 0.15, undefined_weather_max: 0.15}
+
+diversity:
+  mode: metadata_strata        <span class="c"># metadata_strata | fiftyone_uniqueness</span>
+  strata: [scene, timeofday, weather]
+  max_per_stratum: 120
+
+output:
+  dir: artifacts/hardcases/round_1
+  write_scores_full: true
+  write_rankings: true
+  write_raw_cache: true</code></pre>
+
+  <div class="callout ok">
+    <b>Nguyên tắc:</b> mọi giá trị ở trên đều <b>nằm trong file</b>. Code chỉ đọc và validate.
+    Muốn đổi thuật toán chọn ⇒ sửa YAML + chạy lại <code>re_rank</code> (không cần inference lại).
+    Muốn thay đổi lớn ⇒ tạo file YAML mới và <b>giữ nguyên</b> file cũ để tái lập.
+  </div>
+</section>
+
+<!-- ═══════════════ 9 ═══════════════ -->
+<section id="s9">
+  <div class="sec-head"><span class="sec-num">09</span><h2>CLI, entrypoint &amp; luồng chạy vòng</h2></div>
+
+  <h3>9.1 Các lệnh</h3>
+  <pre><code><span class="c"># 1) Chạy trọn vòng: validate → pool → inference → score → select → gói artifacts</span>
+python TV5_ActiveLearning/scripts/run_active_learning.py \
+    --config TV5_ActiveLearning/configs/active_learning.yaml \
+    --out artifacts/hardcases/round_1
+
+<span class="c"># 2) Chỉ validate input (không tốn GPU) — nên chạy trước khi lên Kaggle</span>
+python TV5_ActiveLearning/scripts/run_active_learning.py --config ... --validate-only
+
+<span class="c"># 3) Chỉ chạy inference, cache điểm thô</span>
+python TV5_ActiveLearning/scripts/run_active_learning.py --config ... --stage infer
+
+<span class="c"># 4) Đổi thuật toán chọn, tái sử dụng cache (KHÔNG inference lại)</span>
+python TV5_ActiveLearning/scripts/re_rank.py \
+    --config TV5_ActiveLearning/configs/active_learning.yaml \
+    --scores artifacts/hardcases/round_1/scores_raw.parquet \
+    --out artifacts/hardcases/round_1
+
+<span class="c"># 5) Kiểm chứng ranking trên tập có nhãn (val)</span>
+python TV5_ActiveLearning/scripts/calibration_report.py \
+    --config ... --scores artifacts/hardcases/round_1/scores.csv --split val
+
+<span class="c"># 6) Kiểm tra selection khớp đúng quy tắc của script 04</span>
+python TV5_ActiveLearning/scripts/validate_selection.py \
+    --config ... --selected artifacts/hardcases/round_1/selected_images.csv</code></pre>
+
+  <h3>9.2 Trạng thái &amp; idempotency</h3>
+  <ul>
+    <li>Chạy lại cùng config trên cùng input ⇒ <b>cùng output</b> (byte-for-byte, trừ timestamp trong <code>run_meta.json</code>).</li>
+    <li>Cache inference khoá theo <code>(ckpt_sha256, image_md5, imgsz, conf_thresh)</code> ⇒ đổi checkpoint là cache miss, đổi tham số là cache miss, còn lại là cache hit.</li>
+    <li>Không ghi đè gói đã phát hành: nếu <code>artifacts/hardcases/round_N</code> đã tồn tại ⇒ yêu cầu <code>--force</code> hoặc số vòng mới.</li>
+    <li>Exit code: <code>0</code> thành công · <code>1</code> lỗi cấu hình/input · <code>2</code> lỗi trong quá trình (partial output được dọn dẹp).</li>
+  </ul>
+
+  <h3>9.3 Vòng chạy thực tế của TV5 trong hệ M50</h3>
+  <pre><code><span class="c"># ── Vòng 1 (sau khi TV4 xuất artifacts/models/round_0) ──</span>
+dvc pull -r base_storage dataset/pool.dvc -j 2
+git pull --ff-only origin main
+dvc pull -r team_storage dataset/metadata.dvc artifacts/models/round_0.dvc -j 2
+
+python TV5_ActiveLearning/scripts/run_active_learning.py --config ... --validate-only
+python TV5_ActiveLearning/scripts/run_active_learning.py --config ... --out artifacts/hardcases/round_1
+
+git switch -c tv5-hardcases-r1
+dvc add artifacts/hardcases/round_1
+dvc push -r team_storage artifacts/hardcases/round_1.dvc -j 2
+git add artifacts/hardcases/round_1.dvc artifacts/hardcases/.gitignore
+python scripts/preflight_dvc.py --staged
+git commit -m "active-learning: round 1 hard-case selection"
+git push -u origin tv5-hardcases-r1
+
+<span class="c"># ── Vòng 2: sau khi TV1 release al-round-01 và TV4 train v1 ──</span>
+git switch main &amp;&amp; git pull --ff-only origin main
+dvc pull -r team_storage dataset/metadata.dvc artifacts/models/round_1.dvc -j 2
+python TV5_ActiveLearning/scripts/run_active_learning.py --config configs/active_learning_r2.yaml \
+       --out artifacts/hardcases/round_2</code></pre>
+</section>
+
+<!-- ═══════════════ 10 ═══════════════ -->
+<section id="s10">
+  <div class="sec-head"><span class="sec-num red">10</span><h2>Ràng buộc tương thích với script 04 của TV1</h2></div>
+  <p class="sec-lead">
+    Đây là hợp đồng <b>không thương lượng</b>: TV5 không thể giao một file mà TV1 không dùng được.
+    Các ràng buộc dưới đây được trích trực tiếp từ <code>scripts/04_update_al_round.py</code>.
+  </p>
+
+  <table>
+    <thead><tr><th>#</th><th>Ràng buộc của script 04</th><th>TV5 phải làm gì</th><th>Kiểm tra ở đâu</th></tr></thead>
+    <tbody>
+      <tr><td>C1</td><td><code>selected</code> ⊆ <code>{active_split == 'pool' AND label_status == 'unlabeled'}</code></td>
+        <td>Lọc pool từ manifest <b>hiện hành</b>, không từ manifest cũ; không chọn trùng ảnh đã release</td>
+        <td><code>validate_selection.py</code> + <code>04</code></td></tr>
+      <tr><td>C2</td><td>Chọn <b>TRỌN</b> mọi ảnh còn khả dụng cùng <code>group_id</code></td>
+        <td>Group expansion <b>bắt buộc</b> trong <code>select.py</code>; ghi cột <code>group_expanded</code></td>
+        <td><code>select.py</code> + <code>04</code></td></tr>
+      <tr><td>C3</td><td>Tên file: unique, <code>casefold</code>, đuôi <code>.jpg</code>, <b>không có path</b></td>
+        <td>Chuẩn hoá khi ghi <code>selected_images.csv</code></td>
+        <td><code>selected_names()</code> của script 04</td></tr>
+      <tr><td>C4</td><td>Số nhãn phải khớp số ảnh (một TXT mỗi ảnh, kể cả ảnh rỗng)</td>
+        <td>Không liên quan TV5 — nhưng phải báo TV3 số ảnh <b>được chọn</b> để họ chuẩn bị nhãn</td>
+        <td><code>04</code> (giai đoạn QC)</td></tr>
+      <tr><td>C5</td><td>Round phải liên tục: <code>round == len(rounds)</code></td>
+        <td>TV5 ghi <code>round</code> trong config khớp với vòng tiếp theo TV1 sẽ release</td>
+        <td><code>split.json.rounds</code></td></tr>
+      <tr><td>C6</td><td>Hash ảnh phải khớp manifest</td>
+        <td>Kiểm tra md5 của ảnh được chọn trước khi ghi (rẻ hơn để TV1 tìm lỗi)</td>
+        <td><code>package()</code> của script 04</td></tr>
+    </tbody>
+  </table>
+
+  <pre><code><span class="c"># scripts/validate_selection.py — mô phỏng kiểm tra của TV1 trên máy TV5</span>
+<span class="k">def</span> <span class="n">validate</span>(selected_path, manifest, split, taxonomy_digest):
+    names = read_selection(selected_path)                 <span class="c"># → unique, .jpg, no path, casefold</span>
+    by_id = {r[<span class="s">"image_id"</span>]: r <span class="k">for</span> r <span class="k">in</span> manifest}
+    assert len(by_id) == split[<span class="s">"base_total"</span>], <span class="s">"manifest integrity"</span>
+    assert split[<span class="s">"audit"</span>][<span class="s">"status"</span>] == <span class="s">"PASS"</span>, <span class="s">"base audit not PASS"</span>
+    assert split[<span class="s">"taxonomy_sha256"</span>] == taxonomy_digest, <span class="s">"taxonomy changed"</span>
+    available = {r[<span class="s">"image_id"</span>] <span class="k">for</span> r <span class="k">in</span> manifest
+                 <span class="k">if</span> r[<span class="s">"active_split"</span>] == <span class="s">"pool"</span> <span class="k">and</span> r[<span="s">"label_status"</span>] == <span class="s">"unlabeled"</span>}
+    assert set(names) &lt;= available, <span class="s">"not available / already selected / evaluation"</span>
+    groups = {by_id[n][<span class="s">"group_id"</span>] <span class="k">for</span> n <span class="k">in</span> names}
+    required = {n <span class="k">for</span> n <span class="k">in</span> available <span class="k">if</span> by_id[n][<span class="s">"group_id"</span>] <span class="k">in</span> groups}
+    assert set(names) == required, <span class="s">"must select whole leakage groups"</span>
+    <span class="k">return</span> {<span class="s">"n_selected"</span>: len(names), <span class="s">"n_groups"</span>: len(groups),
+            <span class="s">"group_expanded"</span>: len(required) - len(names)}</code></pre>
+</section>
+
+<!-- ═══════════════ 11 ═══════════════ -->
+<section id="s11">
+  <div class="sec-head"><span class="sec-num">11</span><h2>Provenance, versioning &amp; reproducibility</h2></div>
+
+  <h3>11.1 <code>run_meta.json</code></h3>
+  <pre><code>{
+  <span class="s">"run_id"</span>: <span class="s">"bdd100k_r1"</span>,
+  <span class="s">"dataset_id"</span>: <span class="s">"bdd100k_v1"</span>,
+  <span class="s">"round"</span>: 1,
+  <span class="s">"score_def_version"</span>: <span class="s">"al-score-v1.0"</span>,
+  <span class="s">"seed"</span>: 42,
+  <span class="s">"budget_k"</span>: 2000,
+  <span class="s">"models"</span>: {
+    <span class="s">"primary"</span>:   {<span class="s">"id"</span>: <span class="s">"yolo26n-bdd100k-r0"</span>, <span class="s">"sha256"</span>: <span class="s">"…"</span>, <span class="s">"imgsz"</span>: 640,
+                     <span class="s">"conf_thresh"</span>: 0.05, <span class="s">"iou_thresh"</span>: 0.5, <span class="s">"source"</span>: <span class="s">"artifacts/models/round_0/best.pt"</span>},
+    <span class="s">"secondary"</span>: {<span class="s">"id"</span>: <span class="s">"rtdetr-bdd100k-r0"</span>, <span class="s">"sha256"</span>: <span class="s">"…"</span>}
+  },
+  <span class="s">"taxonomy_sha256"</span>: <span class="s">"…"</span>,
+  <span class="s">"config_sha256"</span>: <span class="s">"…"</span>,
+  <span class="s">"code_commit"</span>: <span class="s">"…"</span>,
+  <span class="s">"manifest_sha256"</span>: <span class="s">"…"</span>,
+  <span class="s">"n_pool_candidates"</span>: 74860,
+  <span class="s">"n_scored"</span>: 74860,
+  <span class="s">"n_after_guardrail"</span>: 71034,
+  <span class="s">"n_selected"</span>: 2000,
+  <span class="s">"n_group_expanded"</span>: 37,
+  <span class="s">"runtime_sec"</span>: 4213.7,
+  <span class="s">"scored_at"</span>: <span class="s">"2026-12-06T…Z"</span>,
+  <span class="s">"host"</span>: {<span class="s">"python"</span>: <span class="s">"3.12.10"</span>, <span class="s">"ultralytics"</span>: <span class="s">"8.4.x"</span>, <span class="s">"torch"</span>: <span class="s">"…"</span>,
+             <span class="s">"device"</span>: <span class="s">"cuda:0"</span>}
+}</code></pre>
+
+  <h3>11.2 Bốn lớp version mà Mục 5 phải gắn</h3>
+  <table>
+    <thead><tr><th>Lớp</th><th>Khóa</th><th>Ý nghĩa</th><th>Vi phạm hậu quả</th></tr></thead>
+    <tbody>
+      <tr><td>Model</td><td><code>ckpt_sha256</code> + <code>model_id</code></td><td>Điểm số gắn với đúng checkpoint nào</td><td>Không giải thích được vì sao ảnh được chọn</td></tr>
+      <tr><td>Định nghĩa điểm</td><td><code>score_def_version</code></td><td>Thuật toán + tham số + cách tổng hợp</td><td>Không so sánh được giữa 2 vòng</td></tr>
+      <tr><td>Dataset</td><td><code>manifest_sha256</code> + <code>taxonomy_sha256</code></td><td>Pool mà điểm được tính trên đó</td><td>Điểm không còn tái lập sau khi pool thay đổi</td></tr>
+      <tr><td>Code</td><td><code>code_commit</code> + <code>config_sha256</code></td><td>Logic + tham số</td><td>“Chạy lại cho ra kết quả khác”</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn">
+    <b>Model coupling — cảnh báo phải ghi trong báo cáo.</b>
+    Slide nói: “annotated data often outlives models”. Batch đã gán ở vòng 1 là <b>dữ liệu</b>, không phụ thuộc điểm số vòng 1.
+    Nhưng <b>lý do</b> chọn thì phụ thuộc model. Vì vậy: lưu <code>scores.csv</code> ở từng vòng, và cho phép
+    <code>re_rank</code> bằng model mới trên cache cũ — đó là cách giữ “giải thích được” mà không phải gán lại.
+  </div>
+</section>
+
+<!-- ═══════════════ 12 ═══════════════ -->
+<section id="s12">
+  <div class="sec-head"><span class="sec-num green">12</span><h2>Kiểm thử &amp; cổng chặn chất lượng</h2></div>
+
+  <table>
+    <thead><tr><th>Loại test</th><th>Kiểm tra</th><th>Pass khi</th></tr></thead>
+    <tbody>
+      <tr><td><b>Unit — thuật toán</b></td><td>margin/entropy tính đúng trên vector xác suất cầm tay</td><td>khớp giá trị tính tay trong 1e-6</td></tr>
+      <tr><td><b>Unit — aggregation</b></td><td>max/sum/mean trên ảnh có nhiều box</td><td>đúng định nghĩa; <code>max</code> ≥ <code>mean</code> ≥ 0</td></tr>
+      <tr><td><b>Unit — guardrail</b></td><td>ảnh rỗng, ảnh toàn box nhỏ, ảnh conf thấp</td><td>bị loại / bị gắn cờ đúng lý do</td></tr>
+      <tr><td><b>Unit — quota</b></td><td>batch cuối đạt tỉ lệ class &amp; ngữ cảnh</td><td>đạt quota trong ±1 ảnh (sau group expansion)</td></tr>
+      <tr><td><b>Unit — group expand</b></td><td>ảnh có group nhiều hơn 1</td><td>mọi ảnh cùng group đều được chọn</td></tr>
+      <tr><td><b>Determinism</b></td><td>chạy 2 lần cùng config</td><td><code>scores.csv</code> giống hệt (trừ timestamp)</td></tr>
+      <tr><td><b>Contract — script 04</b></td><td>selection sinh ra có qua được <code>04_update_al_round.py</code></td><td>không raise ValueError (mô phỏng, không sửa dataset)</td></tr>
+      <tr><td><b>Contract — nhãn</b></td><td>file nhãn mà TV3 sinh có đúng 5 cột</td><td><code>validate_yolo()</code> của repo chấp nhận</td></tr>
+      <tr><td><b>Integration</b></td><td>fixture nhỏ (40 ảnh) chạy trọn pipeline</td><td>ra đủ 3 file bắt buộc, schema đúng</td></tr>
+      <tr><td><b>Leakage</b></td><td>không image_id nào thuộc test/val</td><td>0 vi phạm</td></tr>
+      <tr><td><b>Sanity AL</b></td><td>trên <code>val</code>: ảnh top-10% điểm có lỗi nhiều hơn ảnh bottom-10%?</td><td>đạt (nếu không ⇒ thuật toán có vấn đề, phải báo)</td></tr>
+    </tbody>
+  </table>
+
+  <h3>12.1 Cổng chặn trước khi bàn giao (checklist)</h3>
+  <ul>
+    <li><code>python -m compileall -q TV5_ActiveLearning</code> — không lỗi cú pháp.</li>
+    <li><code>python TV5_ActiveLearning/scripts/validate_selection.py …</code> — PASS.</li>
+    <li><code>python scripts/preflight_dvc.py --staged</code> — PASS (sau khi <code>git add</code>).</li>
+    <li><code>git diff --cached --stat</code> — không có file ảnh/nhãn nặng.</li>
+    <li>Google Drive Desktop báo đồng bộ xong <b>trước</b> khi push pointer lên <code>main</code>.</li>
+    <li><code>mining_report.md</code> có mục giải trình top-5 và mục giới hạn.</li>
+  </ul>
+</section>
+
+<!-- ═══════════════ 13 ═══════════════ -->
+<section id="s13">
+  <div class="sec-head"><span class="sec-num">13</span><h2>Hiệu năng &amp; scale</h2></div>
+  <p class="sec-lead">
+    Pool hiện tại có 74.860 ảnh 1280×720. Đây là bảng ước lượng để lên kế hoạch chạy (cần đo lại trên máy thật).
+  </p>
+
+  <table>
+    <thead><tr><th>Giai đoạn</th><th>Khối lượng</th><th>CPU (2 nhân)</th><th>GPU (Kaggle T4)</th><th>Ghi chú</th></tr></thead>
+    <tbody>
+      <tr><td>Inference YOLO26n + NMS tự quản lý</td><td>74.860 ảnh</td><td>~3–6 giờ</td><td>~15–25 phút</td><td>Chậm hơn nhiều so với con số “25–30 phút” của bản export NMS-free, vì phải giữ ma trận xác suất</td></tr>
+      <tr><td>Inference model thứ hai (RT-DETR)</td><td>20.000 ảnh (lọc 2 tầng)</td><td>~4–8 giờ</td><td>~30–45 phút</td><td>RT-DETR chậm hơn ~18× YOLO26n trên CPU ⇒ <b>chạy trên GPU</b></td></tr>
+      <tr><td>Scoring + selection</td><td>74.860 dòng</td><td>~1–3 phút</td><td>—</td><td>Thuần hoá toán học, không tốn GPU</td></tr>
+      <tr><td>FiftyOne uniqueness</td><td>74.860 ảnh</td><td>~2–4 giờ</td><td>~5 phút</td><td>Chỉ khi bật <code>diversity.mode=fiftyone_uniqueness</code></td></tr>
+    </tbody>
+  </table>
+
+  <div class="brief">
+    <div class="bf-head"><span class="dot"></span><span>Chiến lược 2 tầng (khuyến nghị)</span></div>
+    <pre style="margin:0"><code>Toàn pool (74.860)   → YOLO26n  → T1/T3/T5 + lọc → Top-M (M = 20.000)
+Top-M (20.000)       → RT-DETR  → T2 disagreement
+Top-M sau guardrail  → diversity + quota → chọn K = 2.000</code></pre>
+    <p style="margin:12px 0 0">
+      <b>Tiết kiệm:</b> RT-DETR chạy trên 27% pool thay vì 100% ⇒ giảm ~70% thời gian GPU cho model thứ hai,
+      mà vẫn bắt được tín hiệu disagreement — vốn chỉ có ý nghĩa trên ảnh đã bị model 1 nghi ngờ.
+      <b>Đánh đổi:</b> có thể bỏ sót disagreement ở ảnh mà model 1 rất tự tin (nhưng model 2 thấy sai) — chấp nhận được,
+      vì ảnh đó vẫn được T1/T3/T5 chọn nếu đủ khó.
+    </p>
+  </div>
+
+  <div class="callout">
+    <b>Cache là bắt buộc, không phải tuỳ chọn.</b> Khóa cache theo
+    <code>(ckpt_sha256, model2_sha256, image_md5, imgsz, conf_thresh, iou_thresh, score_def_version)</code>.
+    Đổi <code>conf_thresh</code> là cache miss — cần cẩn thận, vì đó là tham số hay bị chỉnh “cho vui”.
+    Ghi <code>cache_key</code> vào mỗi dòng của <code>scores_raw.parquet</code> để truy vết.
+  </div>
+</section>
+
+<!-- ═══════════════ 14 ═══════════════ -->
+<section id="s14">
+  <div class="sec-head"><span class="sec-num red">14</span><h2>Failure modes &amp; guard</h2></div>
+  <p class="sec-lead">
+    Bảng này ánh xạ các failure mode trong slide vào <b>hành vi cụ thể của code</b> — mỗi dòng phải có một
+    guard tương ứng trong <code>selection/guardrails.py</code> hoặc <code>config.py</code>.
+  </p>
+
+  <table>
+    <thead><tr><th>Failure mode</th><th>Biểu hiện ở bộ này</th><th>Guard trong code</th><th>Còn lại</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>Khởi đầu lạnh</b></td>
+        <td>Chưa có checkpoint round_0 ⇒ không có uncertainty đáng tin. COCO không có class <code>traffic sign</code> ⇒ model v0 bỏ sót gần hết biển báo.</td>
+        <td>Chế độ <code>mode=cold_start</code>: chỉ dùng T4/T5/T6 (class hiếm, ngữ cảnh, diversity) + quota; <b>cấm</b> dùng T1/T2</td>
+        <td>Phải ghi rõ trong báo cáo rằng vòng đầu <b>không</b> là AL thật</td>
+      </tr>
+      <tr>
+        <td><b>Collective outlier</b></td>
+        <td>Ảnh toàn vật thể &lt; 8px; ảnh model “chết” (conf ~0).</td>
+        <td><code>n_pred==0</code> ⇒ drop · <code>max_conf &lt; no_signal_conf</code> ⇒ drop · <code>small_ratio &gt; 0.6</code> ⇒ flag <code>needs_senior_review</code></td>
+        <td>Không loại mù: ảnh được gắn cờ chuyển sang review thủ công</td>
+      </tr>
+      <tr>
+        <td><b>Model coupling</b></td>
+        <td>Đổi <code>yolo26n → yolo26s</code> giữa các vòng làm mất khả năng giải thích.</td>
+        <td>Bắt buộc ghi <code>ckpt_sha256</code> + <code>score_def_version</code>; hỗ trợ <code>re_rank</code> trên cache</td>
+        <td>Không thể tránh tuyệt đối — ghi vào mục “Giới hạn”</td>
+      </tr>
+      <tr>
+        <td><b>Chọn trùng lặp</b></td>
+        <td>500 frame giống nhau.</td>
+        <td>Group expansion + <code>max_per_stratum</code> + diversity</td>
+        <td><b>Không hiện thực</b> ở pool này (chỉ 142 nhóm đa ảnh) — nhưng guard vẫn giữ</td>
+      </tr>
+      <tr>
+        <td><b>Trôi class do taxonomy</b></td>
+        <td>765.028 annotation ngoài taxonomy đã bị loại; nếu đo lỗi mà không lọc GT ⇒ mọi rider/bicycle bị tính là FP.</td>
+        <td>Luôn dùng nhãn đã chuẩn hoá 6 class (<code>dataset/val/labels</code>); không đọc <code>gt_labels</code></td>
+        <td>Kiểm chứng bằng calibration trên val</td>
+      </tr>
+      <tr>
+        <td><b>Lệch class giữa 2 model</b></td>
+        <td>Model thứ hai dùng COCO 80 class ⇒ “mismatch” toàn hệ thống.</td>
+        <td>Validate <code>model2.names</code> khớp 6 class trước khi chạy; nếu không ⇒ tắt T2, ghi rõ</td>
+        <td>Báo cáo ghi “chỉ dùng T1/T3/T4/T5/T6”</td>
+      </tr>
+      <tr>
+        <td><b>Ảnh rỗng</b></td>
+        <td>Ảnh không có vật thể nào trong 6 class.</td>
+        <td><code>n_pred==0</code> ⇒ drop khỏi batch tự động</td>
+        <td>Không chọn — gán xong không dạy được gì</td>
+      </tr>
+      <tr>
+        <td><b>Chọn lại ảnh đã gán</b></td>
+        <td>Manifest chưa cập nhật <code>active_split</code> (vòng 1) hoặc cập nhật chậm.</td>
+        <td>Luôn đọc manifest <b>hiện hành</b> + danh sách <code>selected_images.csv</code> các vòng trước (I10)</td>
+        <td>Script 04 vẫn chặn — nhưng lỗi phát hiện muộn</td>
+      </tr>
+      <tr>
+        <td><b>Manifest lệch ảnh</b></td>
+        <td>Ảnh trên đĩa khác md5 trong manifest (do đồng bộ Drive hỏng).</td>
+        <td>Kiểm md5 toàn bộ ảnh được chọn; spot-check 1% toàn pool</td>
+        <td>Báo TV1 — không tự sửa</td>
+      </tr>
+      <tr>
+        <td><b>Overconfidence</b></td>
+        <td>Detector cho conf &gt; 0.9 ở phần lớn box ⇒ margin gần 0, tín hiệu T1 nằn.</td>
+        <td>Chuẩn hoá theo <b>rank</b> thay vì giá trị thô; kiểm tra phân phối <code>margin</code> trong calibration; cân nhắc T2/T3 làm tín hiệu chính</td>
+        <td>Báo cáo phải nêu rõ</td>
+      </tr>
+      <tr>
+        <td><b>Metadata lỗi</b></td>
+        <td>11,6% ảnh có <code>weather=undefined</code>.</td>
+        <td>Không tính là “điều kiện khó”; đặt quota trần cho lát này để nó không chiếm đuối batch</td>
+        <td>Ghi trong giới hạn</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ═══════════════ 15 ═══════════════ -->
+<section id="s15">
+  <div class="sec-head"><span class="sec-num violet">15</span><h2>Mở rộng cho N bộ dữ liệu</h2></div>
+  <p class="sec-lead">
+    Kiến trúc được yêu cầu là “không giới hạn ở bộ dataset này, nhưng phải chạy ổn cho bộ này”.
+    Cơ chế đạt cả hai là: <b>Adapter</b> chuẩn hoá đầu vào + <b>Config</b> mô tả bộ dữ liệu.
+  </p>
+
+  <h3>15.1 Adapter — hợp đồng chuẩn hoá</h3>
+  <pre><code><span class="c"># active_learning/adapters/base.py</span>
+<span class="k">class</span> <span class="n">SampleView</span>(dataclass):
+    image_id: str            <span class="c"># khóa ổn định, duy nhất</span>
+    image_path: Path
+    md5: str | None
+    group_id: str            <span class="c"># nhóm rò rỉ (luôn có, kể cả khi không có sẵn)</span>
+    context: dict            <span class="c"># scene / timeofday / weather / …</span>
+    labels: list[Box] | None <span class="c"># None = chưa có nhãn (pool)</span>
+
+<span class="k">class</span> <span class="n">DatasetAdapter</span>(ABC):
+    <span class="k">def</span> <span class="n">candidates</span>(self) -&gt; Iterable[SampleView]: ...     <span class="c"># tập chưa gán</span>
+    <span class="k">def</span> <span class="n">evaluation</span>(self) -&gt; Iterable[SampleView]: ...      <span class="c"># tập có nhãn (calibration)</span>
+    <span class="k">def</span> <span class="n">taxonomy</span>(self) -&gt; list[str]: ...
+    <span class="k">def</span> <span class="n">class_map</span>(self, model_names) -&gt; dict: ...   <span class="c"># map id model → id taxonomy</span>
+    <span class="k">def</span> <span class="n">group_of</span>(self, sample) -&gt; str: ...</code></pre>
+
+  <table>
+    <thead><tr><th>Adapter</th><th>Bộ dữ liệu</th><th>Cần gì để thêm</th></tr></thead>
+    <tbody>
+      <tr><td><code>manifest_csv</code></td><td>BDD100K (hiện tại)</td><td>Đã có</td></tr>
+      <tr><td><code>coco</code></td><td>Bộ COCO-style detection</td><td>Đọc <code>instances_*.json</code>, suy ra group từ tên file</td></tr>
+      <tr><td><code>fiftyone_adapter</code></td><td>Bộ đã nằm trong FiftyOne</td><td>Đọc <code>Dataset</code> + export metadata ra bảng phẳng</td></tr>
+      <tr><td><code>generic_csv</code></td><td>Bất kỳ bộ nào có CSV: <code>image_id,path[,group_id][,scene…]</code></td><td>Chỉ khai báo cột</td></tr>
+    </tbody>
+  </table>
+
+  <h3>15.2 Một bộ dữ liệu mới = một entry YAML</h3>
+  <pre><code><span class="c"># datasets.yaml — thêm 1 entry, KHÔNG sửa code</span>
+  - id: lot_002
+    adapter: generic_csv
+    root: data/lot_002
+    pool_split: pool
+    images_dir: images
+    manifest: manifest.csv
+    manifest_key: image_id
+    id_column: image_id
+    group_column: group_id
+    context_columns: [scene, timeofday, weather]
+    eval_split: val
+    image_size: [1920, 1080]
+    small_area_px: 48          <span class="c"># ngưỡng phải scale theo kích thước ảnh</span>
+    exclude_splits: [test]</code></pre>
+
+  <div class="callout ok">
+    <b>Bài học rút ra để thiết kế cho “N bộ”.</b>
+    <ul style="margin:6px 0 0">
+      <li><b>Ngưỡng phải scale theo ảnh.</b> <code>small_area_px = 32</code> chỉ đúng cho 1280×720. Với 1920×1080 phải nhân theo tỉ lệ diện tích ⇒ <b>thiết kế <code>small_area_ratio</code> thay vì <code>small_area_px</code></b> (đã ghi chú trong config).</li>
+      <li><b>Class schema khác nhau ⇒ trọng số quota khác nhau.</b> Không có <code>bus</code> thì quota <code>bus</code> bị bỏ qua, không phải lỗi.</li>
+      <li><b>Model thứ hai chỉ dùng được nếu cùng taxonomy.</b> Khác ⇒ tự động tắt T2 và ghi cảnh báo.</li>
+      <li><b>Ngân sách K theo bộ</b> (<code>budget.k</code> trong YAML), không phải hằng số trong code.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ═══════════════ 16 ═══════════════ -->
+<section id="s16">
+  <div class="sec-head"><span class="sec-num gold">16</span><h2>Lộ trình triển khai &amp; checklist nghiệm thu</h2></div>
+
+  <table>
+    <thead><tr><th>Giai đoạn</th><th>Việc</th><th>Đầu ra</th><th>Điều kiện qua</th></tr></thead>
+    <tbody>
+      <tr><td><b>P0</b><br><span class="small">Nền</span></td>
+        <td><code>config.py</code>, <code>adapters/manifest_csv.py</code>, <code>artifacts.py</code>; CLI <code>--validate-only</code></td>
+        <td>Đọc &amp; validate manifest/split/taxonomy; in tập ứng viên</td>
+        <td>V1–V10 pass trên máy TV5</td></tr>
+      <tr><td><b>P1</b><br><span class="small">Inference</span></td>
+        <td><code>inference/ultralytics_det.py</code> (forward thô + NMS tự quản lý) + cache</td>
+        <td><code>scores_raw.parquet</code> cho 1.000 ảnh thử</td>
+        <td>Ma trận xác suất đúng hình dạng (B, C, A); đối chiếu 50 ảnh với <code>predict()</code></td></tr>
+      <tr><td><b>P2</b><br><span class="small">Scoring</span></td>
+        <td><code>scoring/*</code> (T1, T3, T4, T5)</td>
+        <td>Bảng tín hiệu + reason</td>
+        <td>Unit test số học; sanity trên val</td></tr>
+      <tr><td><b>P3</b><br><span class="small">Selection</span></td>
+        <td><code>selection/*</code> (aggregate, guardrail, quota, group expand, rank)</td>
+        <td><code>selected_images.csv</code> + <code>scores.csv</code></td>
+        <td><code>validate_selection.py</code> PASS</td></tr>
+      <tr><td><b>P4</b><br><span class="small">Bàn giao</span></td>
+        <td><code>reporting.py</code> + <code>run_meta.json</code> + handoff DVC</td>
+        <td><code>mining_report.md</code> + gói <code>artifacts/</code></td>
+        <td>PR review + <code>preflight_dvc.py --staged</code> PASS</td></tr>
+      <tr><td><b>P5</b><br><span class="small">Nâng cao</span></td>
+        <td>T2 disagreement (RT-DETR), calibration, FiftyOne uniqueness/mistakenness</td>
+        <td>Điểm đa tín hiệu + bằng chứng</td>
+        <td>ΔmAP vs nhóm random (nếu được duyệt ngân sách)</td></tr>
+    </tbody>
+  </table>
+
+  <h3>16.1 Checklist nghiệm thu Mục 5</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>✔ Đúng hợp đồng</h4>
+      <ul style="font-size:13.6px;margin:0">
+        <li><code>selected_images.csv</code> đúng cột <code>image_id</code>, unique, <code>.jpg</code>, không path</li>
+        <li>Chọn trọn <code>group_id</code></li>
+        <li>Không image_id nào thuộc test/val</li>
+        <li>Không đọc <code>gt_labels</code></li>
+        <li>3 file bắt buộc có mặt trong <code>artifacts/hardcases/round_N/</code></li>
+        <li><code>scores.csv</code> có <code>rank</code>, <code>reason</code>, <code>score</code>, provenance</li>
+        <li><code>mining_report.md</code> có giải trình top-5 + giới hạn + cách tái lập</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>✔ Đúng quy trình</h4>
+      <ul style="font-size:13.6px;margin:0">
+        <li>Chạy lại 2 lần cho kết quả giống nhau</li>
+        <li>Chạy trên máy khác cho kết quả giống nhau</li>
+        <li>Đã ghi rõ trong báo cáo: chỉ số nào là <b>đo thật</b>, chỉ số nào là <b>ước lượng</b></li>
+        <li>Đã ghi rõ phần nào là <b>human thật</b>, phần nào là <b>simulated</b></li>
+        <li>DVC push đúng target + đợi Drive sync + staged guard</li>
+        <li>PR có người review trước khi merge vào <code>main</code></li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>16.2 Những câu hỏi cần nhóm chốt (chặn tiến độ)</h3>
+  <table>
+    <thead><tr><th>#</th><th>Câu hỏi</th><th>Vì sao chặn</th><th>Gợi ý mặc định</th></tr></thead>
+    <tbody>
+      <tr><td>Q1</td><td>Ngân sách K mỗi vòng? Có nhóm đối chứng random không?</td><td>Không có K thì không xếp hạng; không có nhóm random thì không có ΔmAP ⇒ mất trụ cột “quality gain”</td><td>K = 2.000; thêm 300–500 ảnh control</td></tr>
+      <tr><td>Q2</td><td>Ai chạy inference (2 model) trên 74.860 ảnh?</td><td>GPU Kaggle là tài nguyên dùng chung</td><td>TV5 chạy scoring (cần ma trận xác suất), TV4 chỉ train</td></tr>
+      <tr><td>Q3</td><td>TV5 có checkpoint round_0 kịp không?</td><td>Không có model ⇒ chỉ làm được cold-start selection</td><td>Nếu trễ: vòng 1 dùng T4/T5/T6 + quota</td></tr>
+      <tr><td>Q4</td><td>Guideline: rider/bicycle/motorcycle → xoá hay gộp vào pedestrian?</td><td>Quyết định này ảnh hưởng cả pre-label (TV2), cả định nghĩa false positive, cả tín hiệu disagreement</td><td>Chốt sớm — ảnh hưởng lớn nhất</td></tr>
+      <tr><td>Q5</td><td>Duyệt hay không thuật toán <code>MAX</code> + quota + group expansion?</td><td>Quyết định kiến trúc scoring</td><td>MAX (Probst 2022) + quota; báo cáo kèm biểu đồ nhạy cảm</td></tr>
+      <tr><td>Q6</td><td>TV5 có được đọc <code>dataset/val/labels</code> để calibration?</td><td>Không có GT ⇒ không kiểm chứng được ranking</td><td>Được — <code>val/labels</code> đã là 6 class; không cần <code>gt_labels</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  <p><b>Mục 5 — Active Learning / Hard Case Mining.</b> Tài liệu đặc tả kiến trúc, độc lập với bộ dữ liệu;
+  mọi giá trị cụ thể của BDD100K được đặt trong <code>datasets.yaml</code> và <code>active_learning.yaml</code>.</p>
+  <p style="margin:6px 0 0">Nguồn: <code>Docs/Active_Learning.pdf</code> · <code>Docs/index.html</code> ·
+  <code>Docs/kien-truc-m50.html</code> · <code>Docs/Báo cáo M50.html</code> ·
+  <code>README.md</code> &amp; <code>docs/SECURITY_AND_CONTRACT.md</code> của repo ·
+  <code>data_manifest.csv</code> (dvc_base) · Brust et al. (VISAPP 2019) · Probst et al. (arXiv:2212.04211) ·
+  Settles (2009) · Haussmann et al. (IEEE IV 2020) · tài liệu Ultralytics YOLO26 &amp; FiftyOne Brain.</p>
+</footer>
+
+</div>
+</body>
+</html>

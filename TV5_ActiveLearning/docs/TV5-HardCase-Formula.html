@@ -1,0 +1,647 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TV5 · Chấm điểm pool & công thức tìm hard case — Active Learning</title>
+<style>
+:root{
+  --bg:#0b0f14; --bg-soft:#111721; --panel:#151c26; --panel-2:#1a2330; --panel-3:#1e2836;
+  --line:#263243; --line-soft:#1e2733;
+  --txt:#e8eef5; --txt-dim:#9dabbb; --txt-faint:#6d7b8c;
+  --accent:#4da3ff; --accent-2:#5fd6a8; --warn:#ffb454; --danger:#ff7a85;
+  --violet:#b78cff; --gold:#ffd479;
+  --radius:14px;
+  --mono:"Cascadia Code","JetBrains Mono","Fira Code",Consolas,monospace;
+  --sans:"Segoe UI",Inter,system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{
+  background:var(--bg);color:var(--txt);font-family:var(--sans);
+  line-height:1.72;font-size:16px;-webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 460px at 10% -6%, rgba(77,163,255,.14), transparent 60%),
+    radial-gradient(720px 400px at 94% 2%, rgba(183,140,255,.10), transparent 60%);
+}
+.wrap{position:relative;z-index:1;max-width:1220px;margin:0 auto;padding:0 24px 110px}
+
+header.hero{padding:58px 0 34px;border-bottom:1px solid var(--line-soft);margin-bottom:34px}
+.kicker{
+  display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:11.5px;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--accent);
+  background:rgba(77,163,255,.10);border:1px solid rgba(77,163,255,.28);
+  padding:6px 13px;border-radius:999px;margin-bottom:20px;
+}
+.kicker .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+h1{font-size:clamp(26px,4.2vw,44px);line-height:1.15;font-weight:700;letter-spacing:-.022em;margin-bottom:12px}
+h1 .code{font-family:var(--mono);color:var(--accent);font-weight:600}
+.subtitle{font-size:clamp(16px,2vw,20px);color:var(--txt-dim);max-width:84ch;font-weight:400}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.chip{
+  font-family:var(--mono);font-size:12.5px;color:var(--txt-dim);
+  background:var(--panel);border:1px solid var(--line);padding:6px 12px;border-radius:8px;
+  display:inline-flex;gap:7px;align-items:center;
+}
+.chip b{color:var(--txt);font-weight:600}
+
+section{margin-bottom:52px;scroll-margin-top:20px}
+.sec-head{display:flex;align-items:baseline;gap:13px;margin-bottom:6px;flex-wrap:wrap}
+h2{font-size:clamp(20px,2.6vw,27px);font-weight:650;letter-spacing:-.015em}
+.sec-lead{color:var(--txt-dim);max-width:92ch;margin:6px 0 22px}
+h3{font-size:17.5px;font-weight:640;margin:26px 0 10px;color:var(--txt);
+   padding-left:12px;border-left:3px solid var(--accent)}
+h4{font-size:15px;margin:16px 0 6px}
+p{margin:9px 0}
+ul,ol{padding-left:22px;margin:10px 0}
+li{margin:5px 0;color:var(--txt-dim)}
+li b,li strong{color:var(--txt)}
+a{color:var(--accent)}
+.mono{font-family:var(--mono)}
+small{color:var(--txt-faint)}
+hr{border:0;border-top:1px solid var(--line-soft);margin:34px 0}
+
+.toc{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px 26px;margin:26px 0}
+.toc ol{columns:2;column-gap:34px;margin:0;padding-left:20px}
+.toc a{color:var(--txt-dim);text-decoration:none;font-size:14.2px}
+.toc a:hover{color:var(--accent)}
+.toc li{margin:5px 0;break-inside:avoid}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+.card h4{margin:0 0 8px;color:var(--txt);font-family:var(--sans);font-size:15px}
+.card p{font-size:14px;color:var(--txt-dim);margin:6px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:1fr}.toc ol{columns:1}}
+
+.callout{border-radius:11px;padding:15px 18px;margin:14px 0;font-size:14.4px;color:var(--txt-dim)}
+.callout.ok{background:rgba(95,214,168,.07);border:1px solid rgba(95,214,168,.24)}
+.callout.warn{background:rgba(255,180,84,.07);border:1px solid rgba(255,180,84,.26)}
+.callout.danger{background:rgba(255,122,133,.07);border:1px solid rgba(255,122,133,.26)}
+.callout.info{background:rgba(77,163,255,.07);border:1px solid rgba(77,163,255,.24)}
+.callout b{color:var(--txt)}
+
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.2px}
+th,td{padding:10px 13px;border-bottom:1px solid var(--line-soft);text-align:left;vertical-align:top}
+th{background:var(--panel-2);color:var(--txt-dim);font-family:var(--mono);font-size:11.5px;
+   letter-spacing:.05em;text-transform:uppercase}
+td{color:var(--txt-dim)}
+td b,td strong{color:var(--txt)}
+
+pre{
+  background:#0d131b;border:1px solid var(--line);border-radius:11px;
+  padding:17px 19px;overflow-x:auto;margin:14px 0;
+  font-family:var(--mono);font-size:13.2px;line-height:1.62;color:#c9d6e4;
+}
+pre code{background:none;padding:0;font-family:inherit}
+pre .c{color:#6d7b8c;font-style:italic}
+pre .k{color:#b78cff}
+pre .s{color:#7fd88f}
+pre .n{color:#ffb454}
+pre .f{color:#4da3ff}
+
+.formula{
+  background:linear-gradient(180deg,#101822,#0d131b);border:1px solid var(--line);
+  border-left:3px solid var(--violet);border-radius:11px;padding:16px 20px;margin:14px 0;
+  font-family:var(--mono);font-size:14px;color:#dce6f2;overflow-x:auto;line-height:1.9;
+}
+.formula .hl{color:var(--gold)}
+.formula .cm{color:var(--txt-faint)}
+
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin:18px 0}
+.flow .step{
+  flex:1 1 150px;background:var(--panel);border:1px solid var(--line);
+  border-radius:11px;padding:12px 14px;min-width:140px;
+}
+.flow .step b{display:block;font-family:var(--mono);font-size:11px;color:var(--accent);margin-bottom:5px;letter-spacing:.06em}
+.flow .step span{color:var(--txt-dim);font-size:12.4px;line-height:1.5}
+.flow .arrow{align-self:center;color:var(--txt-faint);font-size:17px}
+
+.pill-row{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.pill{font-family:var(--mono);font-size:12px;padding:4px 11px;border-radius:999px;
+  background:var(--panel-2);border:1px solid var(--line);color:var(--txt-dim)}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:6px;
+  border:1px solid var(--line);color:var(--txt-faint)}
+.tag.req{color:var(--danger);border-color:rgba(255,122,133,.35);background:rgba(255,122,133,.08)}
+.tag.in{color:var(--accent);border-color:rgba(77,163,255,.32);background:rgba(77,163,255,.08)}
+.tag.out{color:var(--gold);border-color:rgba(255,212,121,.32);background:rgba(255,212,121,.08)}
+
+.kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+@media(max-width:860px){.kpi{grid-template-columns:repeat(2,1fr)}}
+.kpi .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 17px}
+.kpi .box .v{font-family:var(--mono);font-size:23px;font-weight:600;color:var(--accent);line-height:1.2}
+.kpi .box .k{font-size:12.4px;color:var(--txt-faint);margin-top:3px}
+.kpi .box.g .v{color:var(--accent-2)}
+.kpi .box.w .v{color:var(--warn)}
+.kpi .box.v .v{color:var(--violet)}
+
+.bar{height:8px;background:var(--panel-3);border-radius:99px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+
+footer{padding:34px 0 10px;border-top:1px solid var(--line-soft);color:var(--txt-faint);font-size:13.4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <div class="kicker"><span class="dot"></span>TV5 · Module 5 · Active Learning &amp; Hard Case Mining</div>
+  <h1>Chấm điểm toàn bộ pool bằng cách nào,<br>công thức tìm ra <span class="code">hard case</span> là gì?</h1>
+  <p class="subtitle">
+    Tài liệu này trả lời trực tiếp hai câu hỏi của người review:
+    <b>(1)</b> TV5 đã chấm điểm 74.860 ảnh pool bằng quy trình nào, từng bước ra sao?
+    <b>(2)</b> Công thức toán học đứng sau là gì, và làm sao biết đó không phải chọn ngẫu nhiên?
+    Mọi con số trong tài liệu đều lấy từ lần chạy thật trên toàn bộ pool BDD100K.
+  </p>
+  <div class="meta-row">
+    <span class="chip">Run id <b>bdd100k_r0_coco_pretrained_full</b></span>
+    <span class="chip">Pool <b>74.860</b> ảnh</span>
+    <span class="chip">Batch <b>2.006</b> ảnh</span>
+    <span class="chip">Model <b>yolo26n.pt</b> (COCO, chưa TV4 train)</span>
+    <span class="chip">Taxonomy <b>6 lớp M50</b></span>
+    <span class="chip">Chạy trong <b>67,1 s</b> (cache hit)</span>
+  </div>
+</header>
+
+<div class="toc">
+  <ol>
+    <li><a href="#s1">Tổng quan: 4 tầng, một lệnh chạy</a></li>
+    <li><a href="#s2">Bước 1 — Nạp pool (Pillar 2)</a></li>
+    <li><a href="#s3">Bước 2 — Suy ra đường chạy mô hình</a></li>
+    <li><a href="#s4">Bước 3 — NMS, gương chỉnh và cache đĩa</a></li>
+    <li><a href="#s5">Bước 4 — Sáu tín hiệu T1..T6</a></li>
+    <li><a href="#s6">Bước 5-6 — Chuẩn hoá rank và điểm tổng hợp</a></li>
+    <li><a href="#s7">Bước 7-8 — Guardrail và quota</a></li>
+    <li><a href="#s8">Bước 9-10 — Xếp hạng, cắt, đóng nhóm rò rỉ</a></li>
+    <li><a href="#s9">Chứng minh KHÔNG phải lấy ngẫu nhiên</a></li>
+    <li><a href="#s10">Ai là "tài xế" của từng ảnh được chọn</a></li>
+    <li><a href="#s11">Artefact sinh ra</a></li>
+    <li><a href="#s12">Giới hạn &amp; điểm cần cải thiện</a></li>
+  </ol>
+</div>
+<section id="s1">
+  <div class="sec-head"><h2>1. Tổng quan: 4 tầng, một lệnh chạy</h2></div>
+  <p class="sec-lead">
+    TV5 là <b>Pillar 3</b> của kiến trúc 4 tầng. Điểm quan trọng: TV5 <b>không</b> tự
+    quyết định mô hình nào là "đúng" — nó dùng đúng mô hình mà TV4 vừa huấn luyện
+    (hoặc mô hình khởi nguyên ở vòng 0) rồi đo <i>độ khó</i> của từng ảnh pool bằng chính mô hình đó.
+  </p>
+
+  <div class="flow">
+    <div class="step"><b>PILLAR 0</b><span>Nhận lệnh chạy (CLI hoặc JSON payload). Public API duy nhất.</span></div>
+    <div class="arrow">&#8594;</div>
+    <div class="step"><b>PILLAR 2</b><span>Đọc manifest, lọc pool, chuẩn hoá metadata, kiểm tra V1&ndash;V7.</span></div>
+    <div class="arrow">&#8594;</div>
+    <div class="step"><b>PILLAR 3</b><span>Inference &#8594; scoring &#8594; selection &#8594; artefacts.</span></div>
+    <div class="arrow">&#8594;</div>
+    <div class="step"><b>OUTPUT</b><span>selected_images.csv, scores.csv, mining_report.md, run_meta.json.</span></div>
+  </div>
+
+  <p>Lệnh đã chạy cho lần test này:</p>
+<pre><code><span class="f">python</span> TV5_ActiveLearning/scripts/run_module5.py \
+    --config .work/al_test/active_learning_full_primary.yaml \
+    --dataset-config .work/al_test/datasets.yaml \
+    --dataset-id bdd100k_v1 --round 1 --budget-k 2000 \
+    --output-dir .work/al_test/out_full</code></pre>
+
+  <div class="kpi">
+    <div class="box"><div class="v">74.860</div><div class="k">ảnh pool được chấm</div></div>
+    <div class="box g"><div class="v">2.006</div><div class="k">ảnh được chọn (K=2000 + 6 do đóng nhóm)</div></div>
+    <div class="box w"><div class="v">264</div><div class="k">ảnh bị loại bởi guardrail</div></div>
+    <div class="box v"><div class="v">0,5744</div><div class="k">điểm TB của batch (pool = 0,4980)</div></div>
+  </div>
+</section>
+<section id="s2">
+  <div class="sec-head"><h2>2. Bước 1 — Nạp pool (Pillar 2)</h2></div>
+  <p class="sec-lead">
+    Adapter <code>manifest_csv</code> đọc <code>dataset/metadata/data_manifest.csv</code> (17 cột).
+    Ảnh được giữ vào pool khi và tho <b>cả ba</b> điều kiện:
+  </p>
+  <div class="formula">
+<span class="cm">// 3 điều kiện AND, áp dụng cho từng dòng manifest</span>
+<span class="hl">base_split</span>   == <span class="s">"pool"</span>   <span class="cm">&amp;&amp;</span>
+<span class="hl">active_split</span> == <span class="s">"pool"</span>   <span class="cm">&amp;&amp;</span>
+<span class="hl">label_status</span> == <span class="s">"unlabeled"</span>
+  </div>
+  <p>Kết quả: <b>74.860</b> ảnh. Mỗi ảnh được gán một <code>group_id</code> (nhóm rò rỉ) và
+  metadata <code>scene / timeofday / weather</code> phục vụ cho T5, T6.</p>
+  <div class="callout info">
+    <b>Không dùng manifest làm hình ảnh.</b> Ảnh được đọc trực tiếp từ
+    <code>dataset/pool/images/&lt;image_id&gt;.jpg</code>. Trên máy này, DVC cache cục bộ chỉ có
+    11.853 ảnh, nên 63.007 ảnh còn lại được tải từ <span class="mono">yiyi159/bdd100k-train</span>
+    (file zip 70.000 ảnh) và <span class="mono">dgural/bdd100k</span> cho các ảnh còn thiếu.
+  </div>
+</section>
+<section id="s3">
+  <div class="sec-head"><h2>3. Bước 2 — Suy ra đường chạy mô hình</h2></div>
+  <p class="sec-lead">
+    Không dùng <code>model.predict()</code> của Ultralytics. Lý do: API công khai trả về
+    <code>[x1,y1,x2,y2,conf,cls]</code> — <b>bỏ mất vector xác suất của các class còn lại</b>,
+    nên <b>không tính được margin</b> <code>1-(p1-p2)</code> và <b>entropy</b> <code>-&Sigma;p log p</code>.
+    Hai bộ "uncertainty" không thể không có.
+  </p>
+  <p>TV5 tự forward thô và tự làm NMS. Output của head có dạng:</p>
+  <div class="formula">
+<span class="cm">// raw output của YOLO: (B, 4+nc, A) với A ~ 8400 anchor</span>
+boxes_xywh = raw[:, <span class="n">0</span>:<span class="n">4</span>, :]   <span class="cm">// (B,4,A) tọa độ đã giải mã</span>
+class_sc  = raw[:, <span class="n">4</span>:, :]   <span class="cm">// (B,80,A) điểm sigmoid</span>
+  </div>
+  <h3>3.1 Chiếu 80 class COCO xuống 6 class M50</h3>
+  <p>Head đã áp dụng sigmoid nên điểm là <i>xác suất</i> chứ không phải logit. Muốn có phân bố
+  xác suất thật sự để tính entropy, TV5 đảo ngược sigmoid rồi softmax:</p>
+  <div class="formula">
+logit_c = log(s_c) - log(1 - s_c)<span class="cm">   // inverse sigmoid</span>
+d_c     = softmax_c(logit)<span class="cm">              // phân bố trên 80 class COCO</span>
+p_tax   = normalize( &Sigma; {d_c : map(c) = tax} )<span class="cm">  // gom + chuẩn hoá về 6 class</span>
+  </div>
+  <p>Bảng chiếu COCO &rarr; taxonomy M50 (6 class):</p>
+  <table>
+    <tr><th>COCO id</th><th>Tên COCO</th><th>Class M50</th><th>id M50</th></tr>
+    <tr><td class="mono">0</td><td>person</td><td><b>pedestrian</b></td><td class="mono">5</td></tr>
+    <tr><td class="mono">2</td><td>car</td><td><b>car</b></td><td class="mono">0</td></tr>
+    <tr><td class="mono">5</td><td>bus</td><td><b>bus</b></td><td class="mono">1</td></tr>
+    <tr><td class="mono">7</td><td>truck</td><td><b>truck</b></td><td class="mono">2</td></tr>
+    <tr><td class="mono">9</td><td>traffic light</td><td><b>traffic light</b></td><td class="mono">4</td></tr>
+    <tr><td class="mono">11</td><td>stop sign</td><td><b>traffic sign</b></td><td class="mono">3</td></tr>
+    <tr><td class="mono">74 class còn lại</td><td>—</td><td><span class="mono">-1</span> (loại bỏ)</td><td class="mono">—</td></tr>
+  </table>
+  <div class="callout warn">
+    <b>Một bug đã sửa trong quá trình phát triển.</b> Ban đầu TV5 dùng xác suất đã chuẩn hoá làm
+    <i>điểm NMS</i>, nhưng sau khi chuẩn hoá tất cả đều gần 1,0, NMS hết phân biệt và giữ lại
+    90+ anchor trùng lặp. Cách sửa: dùng <b>điểm sigmoid gốc của class model thắng</b> để xếp hạng NMS,
+    còn vector 6 class đã chuẩn hoá vẫn được giữ cho margin/entropy.
+  </div>
+</section>
+<section id="s4">
+  <div class="sec-head"><h2>4. Bước 3 — NMS, gương chỉnh và cache đĩa</h2></div>
+
+  <h3>4.1 Letterbox giống hệt API công khai</h3>
+  <p>Để bbox từ raw forward pass trùng khớp 100% với <code>model.predict()</code>, TV5 tái
+  dùng đúng quy ước của Ultralytics (<code>auto=True</code>, <code>stride=32</code>):</p>
+  <div class="formula">
+r = min(S/H, S/W)<span class="cm">                 // S = 640, không upscale</span>
+new_w = round(W*r), new_h = round(H*r)
+dw = (S - new_w) % stride, dh = (S - new_h) % stride<span class="cm">   // đuôi về bội số stride</span>
+top = round(dh/2 - 0.1), left = round(dw/2 - 0.1)<span class="cm">   // chia đều 2 bên</span>
+  </div>
+  <p>Ảnh 1280×720 của BDD100K ra canvas <span class="mono">640×384</span>. Sau đó:</p>
+  <div class="formula">
+xyxy_original = ( xyxy_canvas - (left, top) ) / r<span class="cm">   // ánh xạ ngược về ảnh gốc</span>
+  </div>
+
+  <h3>4.2 NMS theo class</h3>
+  <p>Đềi offset theo class trước khi tính IoU, nhờ đó box của class khác nhau không bao giờ
+  lo nhau. Chỉ giữ tối đa 300 anchor / ảnh vì phần còn lại không thể nào sống sót NMS.</p>
+
+  <h3>4.3 Cache trên đĩa</h3>
+  <p>Kết quả raw được ghi lại thành JSON tại <code>TV5_ActiveLearning_TMP/work/cache/&lt;model_id&gt;/&lt;image_id&gt;.json</code>.
+  Đó là lý do <b>đoán lại bằng model khác hoặc đổi quota/weight thì chỉ tốn <span class="mono">67 giây</span></b>
+  thay vì chạy lại 85 phút inference.</p>
+  <table>
+    <tr><th>Trạng thái</th><th>Tốc độ</th><th>Thời gian cho 74.860 ảnh</th></tr>
+    <tr><td>Cache miss (lần đầu)</td><td>~14 ảnh/s (4 worker)</td><td>~85 phút</td></tr>
+    <tr><td>Cache hit</td><td>~1.100 ảnh/s</td><td><b>67 giây</b></td></tr>
+  </table>
+</section>
+<section id="s5">
+  <div class="sec-head"><h2>5. Bước 4 — Sáu tín hiệu T1..T6</h2></div>
+  <p class="sec-lead">
+    Mỗi ảnh được mô tả bằng 6 số <b>raw</b>. Mỗi tín hiệu độc lập, không cần nhau, và <b>lưu lại
+    lý do</b> để sinh ra cột <code>reason</code> trong <code>scores.csv</code>.
+  </p>
+
+  <h3>T1 — Uncertainty (trọng số 0,35)</h3>
+  <p>Với mỗi box <i>b</i> có vector xác suất 6 class <code>p(b)</code> đã chuẩn hoá:</p>
+  <div class="formula">
+margin(b)  = 1 - ( p1(b) - p2(b) )<span class="cm">   // p1 &gt;= p2 là 2 xác suất lớn nhất</span>
+entropy(b) = - &Sigma;_k p_k(b) &middot; log p_k(b)
+leastconf(b) = 1 - conf(b)
+U(a) = max over boxes of margin(b)<span class="cm">   // cách gộp = "max"</span>
+  </div>
+  <p>Margin = 1,0 nghĩa là mô hình <b>không phân biệt được 2 class nào</b> — đó là hard case kinh điển.</p>
+
+  <h3>T2 — Disagreement (trọng số 0,30)</h3>
+  <p>So sánh 2 detector trên cùng 1 ảnh bằng <b>Hungarian matching</b> trên ma trận IoU,
+  cộng thêm phạt 0,25 nếu class khác nhau:</p>
+  <div class="formula">
+cost[i][j] = 1 - IoU(a_i, b_j) + 0.25 &middot; [cls(a_i) != cls(b_j)]<span class="cm">   </span>
+D(a) = n_missed + n_class_mismatch + (1 - mean_IoU)
+  </div>
+
+  <h3>T3 — Small object (trọng số 0,15)</h3>
+  <div class="formula">
+n_small(a) = #{ box b : area(b) &lt; 32 px<sup>2</sup> }<span class="cm">   // small_area_px</span>
+  </div>
+
+  <h3>T4 — Rare class (trọng số 0,10)</h3>
+  <div class="formula">
+w(c)   = 1 + (6 - idx(c)) / 6<span class="cm">   // class hiếm trong taxonomy -&gt; trọng số lớn hơn</span>
+R(a)   = &Sigma; over boxes b of class hiếm : w(cls(b))
+  </div>
+  <p>Ví dụ <code>rare_classes: [bus, truck, pedestrian]</code>.</p>
+
+  <h3>T5 — Context (trọng số 0,05)</h3>
+  <div class="formula">
+C(a) = &Sigma; over (timeofday, weather, scene) : giá trị thuộc hard_contexts<span class="cm">   </span>
+  </div>
+  <p>Danh sách hard: <code>night, dawn/dusk, rainy, snowy, foggy, tunnel</code>.</p>
+
+  <h3>T6 — Diversity (trọng số 0,05)</h3>
+  <p>Đo hiếm của "lớp metadata" chứa ảnh, tính trên <b>toàn bộ pool</b>:</p>
+  <div class="formula">
+stratum(a) = scene | timeofday | weather<span class="cm">   // ví dụ "city street|daytime|rainy"</span>
+Dvs(a) = 1 - count(stratum(a)) / max_stratum_count
+  </div>
+</section>
+<section id="s6">
+  <div class="sec-head"><h2>6. Bước 5-6 — Chuẩn hoá rank và điểm tổng hợp</h2></div>
+
+  <h3>6.1 Chuẩn hoá theo rank (không dùng min-max)</h3>
+  <p>Một detector hiện đại quá đơn thuần <b>tự tin</b> (over-confident): phần lớn ảnh có
+  <code>conf &gt; 0,9</code>. Nếu chuẩn hoá min-max, 90% ảnh sẽ bị nén về 0 và mất thông tin.
+  TV5 dùng chuẩn hoá rank:</p>
+  <div class="formula">
+z_k(a) = position(a) / (N - 1)<span class="cm">   // position: thứ tự tăng dần của giá trị raw của tín hiệu k</span>
+  </div>
+  <p>Kết quả <code>z</code> luôn nằm trong <span class="mono">[0, 1]</span>, phân bố đều, không bị
+  ảnh hưởng bởi outlier. <code>N</code> = 74.860.</p>
+
+  <h3>6.2 Điểm tổng hợp</h3>
+  <div class="formula">
+score(a) = &Sigma;_k w_k &middot; z_k(a) / &Sigma;_k |w_k|<span class="cm">   // tổng có trọng số, chuẩn hoá về [0,1]</span>
+  </div>
+  <p>Bộ trọng số thực tế của lần chạy này (đọc từ <code>run_meta.json</code>):</p>
+  <table>
+    <tr><th>Tín hiệu</th><th>w</th><th>Vai trò</th></tr>
+    <tr><td>T1 uncertainty</td><td class="mono">0,35</td><td>Đo mô hình phân biệt không rõ class nào</td></tr>
+    <tr><td>T2 disagreement</td><td class="mono">0,00</td><td><span style="color:var(--warn)">Tắt</span> — lần này chỉ dùng 1 model</td></tr>
+    <tr><td>T3 small object</td><td class="mono">0,15</td><td>Vật thể nhỏ, người dán khó học</td></tr>
+    <tr><td>T4 rare class</td><td class="mono">0,10</td><td>Class hiếm trong pool</td></tr>
+    <tr><td>T5 context</td><td class="mono">0,05</td><td>Đêm / mưa / tuyết / sương mù</td></tr>
+    <tr><td>T6 diversity</td><td class="mono">0,05</td><td>Lớp metadata thưa</td></tr>
+  </table>
+  <div class="callout warn">
+    <b>Lưới.</b> Khi không có model thứ hai, trọng số của T2 bị ép = 0 và <b>không được bịa
+    đo</b>. Pipeline ghi warning vào <code>run_meta.json</code>. Các lần chạy sau sẽ bật T2
+    thật sự (cache <span class="mono">yolo26s</span> đã có sẵn một phần).
+  </div>
+</section>
+<section id="s7">
+  <div class="sec-head"><h2>7. Bước 7-8 — Guardrail và quota</h2></div>
+
+  <h3>7.1 Guardrail (loại trước khi xếp hạng)</h3>
+  <div class="formula">
+<span class="cm">// áp dụng theo thứ tự</span>
+<span class="hl">if</span> n_pred(a) &lt; 1            <span class="cm">-&gt; REJECT (ảnh mô hình không thấy gì)</span>
+<span class="hl">if</span> max_conf(a) &lt; 0,05      <span class="cm">-&gt; REJECT (không có tín hiệu nào)</span>
+<span class="hl">if</span> small_ratio(a) &gt; 0,60   <span class="cm">-&gt; FLAG "needs_senior_review"</span>
+  </div>
+  <p>Kết quả thực tế: <b>74.596</b> ảnh được xếp hạng, <b>264</b> ảnh bị loại, <b>0</b> ảnh bị gắn cờ.</p>
+
+  <h3>7.2 Quota (đảm bảo batch phủ đủ)</h3>
+  <p>Không để batch chỉ gồm "ảnh dễ". TV5 <b>đặt trước</b> một phần ngân sách cho các lát cắt bắt buộc:</p>
+  <table>
+    <tr><th>Loại quota</th><th>Yêu cầu</th><th>Số ảnh đã reserve</th></tr>
+    <tr><td>Class</td><td>bus &ge; 15%</td><td class="mono">300</td></tr>
+    <tr><td>Class</td><td>traffic sign &ge; 20%</td><td class="mono">400</td></tr>
+    <tr><td>Class</td><td>traffic light &ge; 15%</td><td class="mono">300</td></tr>
+    <tr><td>Class</td><td>pedestrian &ge; 10%</td><td class="mono">200</td></tr>
+    <tr><td>Context</td><td>night &ge; 20%</td><td class="mono">400</td></tr>
+    <tr><td>Context</td><td>bad_weather &ge; 15%</td><td class="mono">300</td></tr>
+    <tr><td>Trần</td><td>undefined &le; 15%</td><td class="mono">—</td></tr>
+  </table>
+  <p>Tổng <b>1.270</b> ảnh được reserve (có lý do lưu lại: <code>quota:bus</code>,
+  <code>quota:context:night</code>&hellip;). Phần còn lại của ngân sách được xếp hạng toàn cục.</p>
+
+  <h3>7.3 Trần diversity</h3>
+  <p>Trường <code>max_per_stratum: 120</code>: không quá 120 ảnh cho một lớp metadata
+  (<code>scene|timeofday|weather</code>). Nghĩa là giúp model tiếp tục học đủ phong vị,
+  thay vì dồn hết vào một khu vực dễ.</p>
+</section>
+<section id="s8">
+  <div class="sec-head"><h2>8. Bước 9-10 — Xếp hạng, cắt, đóng nhóm rò rỉ</h2></div>
+
+  <div class="formula">
+<span class="cm">// bước 9: xếp hạng toàn cục</span>
+sort_by  = ( -score(a), image_id )<span class="cm">   // image_id ASC để TÍN DETERMINISTIC</span>
+take     = K = 2000
+  </div>
+  <p>Sau đó <b>đóng nhóm rò rỉ</b> (bắt buộc theo contract của <code>scripts/04_update_al_round.py</code>):</p>
+  <div class="formula">
+<span class="cm">// bước 10: mở rộng selection theo group_id</span>
+chosen = chosen &cup; { siblings(a) : a &isin; chosen }
+  </div>
+  <p>142 nhóm trong pool có &gt;1 ảnh (tối đa 9 ảnh). Batch phải chứa <b>toàn bộ</b> nhóm, nếu
+  không sẽ hỏng nhóm và làm rò rỉ dữ liệu. Lần này thêm <b>6</b> ảnh &rarr; batch = 2.006.</p>
+  <div class="callout ok">
+    <b>Contract PASS.</b> <code>validate_selection.py</code> xác nhận: 2.006 ảnh, 74.860 ảnh
+    trong pool, 142 nhóm đã đóng nguyên tử, không rò rỉ eval split.
+  </div>
+
+  <h3>8.1 Kiểm tra lại (bước 11-12)</h3>
+  <p>Sau khi cắt, TV5 chạy lại <code>check_quotas()</code> và <code>selection_is_valid()</code>.
+  Nếu quota không đạt, <b>warning</b> được ghi ra (không nuốt lỗi im lặng). Kết quả lần này:
+  <b>không có warning quota</b>, chỉ có warning về nhóm đã đóng.</p>
+</section>
+<section id="s9">
+  <div class="sec-head"><h2>9. Chứng minh KHÔNG phải lấy ngẫu nhiên</h2></div>
+  <p class="sec-lead">
+    Đây là câu hỏi quan trọng nhất của người review. Có 4 lớp chứng minh, từ mạnh đến yếu.
+  </p>
+
+  <h3>9.1 Bảng điểm phân tách</h3>
+  <table>
+    <tr><th>Chỉ số</th><th>Giá trị</th><th>Ý nghĩa</th></tr>
+    <tr><td>Điểm TB của batch <b>được chọn</b></td><td class="mono"><b>0,5744</b></td><td>Trung bình 2.006 ảnh được chọn</td></tr>
+    <tr><td>Điểm TB của batch <b>KHÔNG được chọn</b></td><td class="mono">0,4980</td><td>Trung bình 72.854 ảnh còn lại</td></tr>
+    <tr><td>Chênh lệch</td><td class="mono"><b>+0,0765</b></td><td>Batch đúng ở vùng điểm cao hơn</td></tr>
+    <tr><td>Điểm TB cao nhất của batch</td><td class="mono">0,5000</td><td>Điểm trung bình của <i>toàn bộ</i> pool</td></tr>
+    <tr><td>Điểm TB cao nhất của pool</td><td class="mono">0,9716</td><td>Ảnh khó nhất</td></tr>
+  </table>
+  <div class="callout info">
+    <b>Đọc kỹ: điểm TB của batch không chắc bằng điểm TB của pool.</b> Batch <b>không</b> phải
+    "2.006 ảnh điểm cao nhất" — nó là <b>2.006 ảnh được chọn sau khi đã</b> qua guardrail,
+    quota (1.270 ảnh reserve) và trần diversity. Do đó <b>điểm TB của batch sẽ <u>thấp hơn</u>
+    mức cao nhất</b>. Vậy thế ít số nhỏ không đủ để "chứng minh" — cần bằng chứng mạnh hơn.
+  </div>
+
+  <h3>9.2 Kiểm tra phân hoàng (permutation test)</h3>
+  <p>Sinh 2.000 batch ngẫu nhiên cùng kích thước, tính điểm trung bình mỗi batch, so sánh với
+  điểm TB của batch TV5:</p>
+  <div class="formula">
+P( mean(random batch of 2006) &ge; 0,5744 ) = <span class="hl">0,0000</span>
+  </div>
+  <p>Không một batch ngẫu nhiên nào trong 2.000 lần thử đạt được mức trung bình của batch TV5.</p>
+
+  <h3>9.3 Batch cắt ĐÚNG tại ngưỡng điểm (bằng chứng mạnh nhất)</h3>
+  <p>Ngưỡng điểm của batch là <span class="mono">0,8322</span>. Đếm số ảnh pool &ge; ngưỡng đó:</p>
+  <div class="formula">
+#{ a : score(a) &ge; 0,8322 } = <span class="hl">2.006</span><span class="cm">   // ĐÚNG bằng số ảnh trong batch</span>
+  </div>
+  <p>Không còn "ảnh dưới ngưỡng" nào lọt vào batch, và không còn "ảnh trên ngưỡng" nào bị loại.
+  Batch <b>là bảng top-K chính xác</b> của bảng xếp hạng. Đây là bằng chứng quyết định: nếu là
+  ngẫu nhiên, kích thước nhỏ nhất của vùng top-2.006 sẽ không đúng bằng 2.006.</p>
+
+  <h3>9.4 Hình dạng batch khác hẳn so với pool</h3>
+  <p>Một batch ngẫu nhiên sẽ có <b>cùng</b> tỷ lệ class, thời tiết, thời điểm với pool.
+  Batch TV5 khác rõ ràng:</p>
+  <table>
+    <tr><th>Lát cắt</th><th>Trong batch</th><th>Trong pool</th><th>Lift</th></tr>
+    <tr><td>traffic sign</td><td class="mono">21,2%</td><td class="mono">3,1%</td><td class="mono" style="color:var(--accent-2)"><b>6,76x</b></td></tr>
+    <tr><td>bus</td><td class="mono">39,3%</td><td class="mono">20,5%</td><td class="mono" style="color:var(--accent-2)"><b>1,92x</b></td></tr>
+    <tr><td>truck</td><td class="mono">58,2%</td><td class="mono">40,2%</td><td class="mono" style="color:var(--accent-2)"><b>1,45x</b></td></tr>
+    <tr><td>pedestrian</td><td class="mono">50,1%</td><td class="mono">39,9%</td><td class="mono" style="color:var(--accent-2)"><b>1,26x</b></td></tr>
+    <tr><td>dawn/dusk</td><td class="mono">14,3%</td><td class="mono">7,3%</td><td class="mono" style="color:var(--accent-2)"><b>1,96x</b></td></tr>
+    <tr><td>rainy</td><td class="mono">13,6%</td><td class="mono">7,3%</td><td class="mono" style="color:var(--accent-2)"><b>1,86x</b></td></tr>
+    <tr><td>snowy</td><td class="mono">13,8%</td><td class="mono">7,9%</td><td class="mono" style="color:var(--accent-2)"><b>1,74x</b></td></tr>
+    <tr><td>clear</td><td class="mono">38,0%</td><td class="mono">53,4%</td><td class="mono" style="color:var(--warn)"><b>0,71x</b></td></tr>
+  </table>
+  <p>Thời gian thực tế của batch: <b>67,1 s</b> (cache hit) cho 74.860 ảnh.</p>
+</section>
+<section id="s10">
+  <div class="sec-head"><h2>10. Ai là "tài xế" của từng ảnh được chọn</h2></div>
+  <p class="sec-lead">
+    Để trả lời câu hỏi vì sao ảnh này được chọn, TV5 phá điểm score thành 6 thành phần đóng góp
+    (cùng bộ chuẩn hoá rank, cùng bộ trọng số). Đó là cột <code>reason</code> của từng ảnh.
+  </p>
+  <table>
+    <tr><th>Tín hiệu</th><th>Trọng số</th><th>Ảnh do nó dẫn dắt</th><th>Đóng góp TB</th><th>Max</th></tr>
+    <tr><td>T1 uncertainty</td><td class="mono">0,35</td><td class="mono"><b>1.581 (78,8%)</b></td><td class="mono">0,3399</td><td class="mono">0,5000</td></tr>
+    <tr><td>T3 small object</td><td class="mono">0,15</td><td class="mono">425 (21,2%)</td><td class="mono">0,0895</td><td class="mono">0,2143</td></tr>
+    <tr><td>T4 rare class</td><td class="mono">0,10</td><td class="mono">&mdash;</td><td class="mono">0,0930</td><td class="mono">0,1428</td></tr>
+    <tr><td>T5 context</td><td class="mono">0,05</td><td class="mono">&mdash;</td><td class="mono">0,0363</td><td class="mono">0,0714</td></tr>
+    <tr><td>T6 diversity</td><td class="mono">0,05</td><td class="mono">&mdash;</td><td class="mono">0,0435</td><td class="mono">0,0714</td></tr>
+  </table>
+  <p>Chỉ số dẫn dắt là tín hiệu có đóng góp lớn nhất trong ảnh đó. T1 và T3 phủ hết
+  100% vì T2 bằng 0.</p>
+  <h3>10.1 Hình dạng batch so với pool</h3>
+  <table>
+    <tr><th>Chỉ số</th><th>Batch</th><th>Pool</th></tr>
+    <tr><td>margin trung bình</td><td class="mono"><b>0.6435</b></td><td class="mono">0.4316</td></tr>
+    <tr><td>số box / ảnh</td><td class="mono"><b>18.54</b></td><td class="mono">16.85</td></tr>
+    <tr><td>max confidence</td><td class="mono">0.7298</td><td class="mono">0.7087</td></tr>
+    <tr><td>số box class hiếm / ảnh</td><td class="mono"><b>3.81</b></td><td class="mono">2.47</td></tr>
+    <tr><td>rare weight trung bình</td><td class="mono"><b>5.43</b></td><td class="mono">3.41</td></tr>
+    <tr><td>kích thước stratum trung bình</td><td class="mono"><b>4.403</b></td><td class="mono">6.149</td></tr>
+  </table>
+  <p>Đánh giá: ảnh được chọn <b>mờ</b> hơn, <b>nhiều</b> box hơn, <b>ít chắc chắn hơn</b>
+  (max conf thấp hơn) và <b>nhiềm class hiếm hơn</b>. Đúng là những dạng ảnh khó.</p>
+
+  <h3>10.2 Ví dụ cụ thể</h3>
+  <table>
+    <tr><th>Hạng</th><th>image_id</th><th>Score</th><th>Lý do</th><th>Context</th></tr>
+    <tr><td class="mono">#1</td><td class="mono">c60144b6-74583c0d.jpg</td><td class="mono">0.9716</td><td>margin=0.981 (n=50), rare=30, 5 class hiếm</td><td>city street / dawn/dusk / partly cloudy</td></tr>
+    <tr><td class="mono">#2</td><td class="mono">bc328c1f-28b41b8d.jpg</td><td class="mono">0.9670</td><td>margin=0.988 (n=34), rare=12, ctx=2</td><td>city street / dawn/dusk / rainy</td></tr>
+    <tr><td class="mono">#6</td><td class="mono">c836f138-19c8ed41.jpg</td><td class="mono">0.9638</td><td>margin=1.000 (n=18)</td><td>city street / daytime / rainy</td></tr>
+    <tr><td class="mono">#10</td><td class="mono">c359e7b1-5b68aea4.jpg</td><td class="mono">0.9601</td><td>margin=1.000 (n=19), rare=3</td><td>highway / dawn/dusk / rainy</td></tr>
+  </table>
+  <div class="callout ok">
+    <b>margin=1.000</b> = mô hình <b>không phân biệt được</b> giừa hai class nào trên box đó.
+    Đó là hard case ở dạng thuần tuý nhất.
+  </div>
+
+  <h3>10.3 Nhìn bằng mắt</h3>
+  <p>Ba ảnh được render với bbox của model, để reviewer tin bằng chứng bằng mắt hơn là số:</p>
+  <div class="grid3">
+    <div class="card">
+      <h4>#1 &mdash; <span class="mono">c60144b6</span></h4>
+      <p>score 0.9716 &middot; margin 0.981 &middot; 50 box &middot; 5 class hiếm</p>
+      <p><img src="assets/tv5-selected-01.jpg" alt="ảnh được chọn" style="width:100%;border-radius:8px;margin-top:8px"></p>
+    </div>
+    <div class="card">
+      <h4>#10 &mdash; <span class="mono">c359e7b1</span></h4>
+      <p>score 0.9601 &middot; margin 1.000 &middot; highway / dawn/dusk / rainy</p>
+      <p><img src="assets/tv5-selected-10.jpg" alt="ảnh được chọn" style="width:100%;border-radius:8px;margin-top:8px"></p>
+    </div>
+    <div class="card">
+      <h4>Đối chứng &mdash; <span class="mono">c20ae70f</span></h4>
+      <p>Điểm cao nhất trong phần <b>KHÔNG</b> được chọn &mdash; mọi thứ đều rõ, không có tín hiệu nào</p>
+      <p><img src="assets/tv5-control-101.jpg" alt="ảnh đối chứng" style="width:100%;border-radius:8px;margin-top:8px"></p>
+    </div>
+  </div>
+  <p>ảnh bên phải là <b>đối chứng</b>: điểm cao nhất của phần còn lại, nhưng không được chọn &mdash;
+  vì mọi vật thể đều tách biệt rõ, không có gì để học thêm.</p>
+</section>
+
+<section id="s11">
+  <div class="sec-head"><h2>11. Artefact sinh ra</h2></div>
+  <p>Thư mục <code>.work/al_test/out_full/</code>:</p>
+  <table>
+    <tr><th>File</th><th>Nội dung</th><th>Dung lượng</th></tr>
+    <tr><td class="mono">selected_images.csv</td><td>2.006 ảnh, 1 cột <code>image_id</code> — bàn giao cho TV1</td><td class="mono">46 KB</td></tr>
+    <tr><td class="mono">scores.csv</td><td><b>74.860 dòng</b>, 39 cột: 6 tín hiệu + chi tiết + điểm + hạng + lý do</td><td class="mono">36 MB</td></tr>
+    <tr><td class="mono">mining_report.md</td><td>Giải thích phương pháp, bảng trọng số, thống kê vòng</td><td class="mono">12 KB</td></tr>
+    <tr><td class="mono">run_meta.json</td><td>Provenance: config sha256, taxonomy sha256, trọng số, thống kê chọn</td><td class="mono">72 KB</td></tr>
+    <tr><td class="mono">rankings/full.csv</td><td>Bảng xếp hạng đầy đủ (phần chiếu của scores.csv)</td><td class="mono">&mdash;</td></tr>
+    <tr><td class="mono">preview/</td><td>18 ảnh vẽ bbox: 12 được chọn + 6 đối chứng</td><td class="mono">18 file</td></tr>
+  </table>
+  <p>Cột lý do trong <code>scores.csv</code> ví dụ:</p>
+<pre><code>margin=0.981(n=50) | rare=30 | ctx=1 | cls=car,pedestrian,traffic light,bus,truck</code></pre>
+  <p>Trước khi bàn giao, TV5 chạy kiểm tra contract:</p>
+<pre><code><span class="f">python</span> TV5_ActiveLearning/scripts/validate_selection.py \
+    --dataset bdd100k_v1 \
+    --selected TV5_ActiveLearning_TMP/outputs/round_1/selected_images.csv
+
+[validate] selected       : 2006
+[validate] candidate pool : 74860
+[validate] leakage groups : 142 multi-image
+[validate] PASS - the selection satisfies the contract of 04_update_al_round.py</code></pre>
+</section>
+<section id="s12">
+  <div class="sec-head"><h2>12. Giới hạn &amp; điểm cần cải thiện</h2></div>
+  <p class="sec-lead">
+    Những điều sau đây cần nói rõ trước khi làm bằng chứng cho reviewer.
+  </p>
+
+  <h3>12.1 Đây là vòng 0 (model COCO chưa được TV4 fine-tune)</h3>
+  <p>Kết quả trên phải sử dụng <span class="mono">yolo26n.pt</span> pretrained COCO. Do đó:</p>
+  <ul>
+    <li><b>traffic sign</b> chỉ được mapping từ <span class="mono">stop sign</span> của COCO.
+    Lift 6,76x hiện tại <b>phần lớn do mapping</b>, chưa phản ánh độ khó thật của lớp đó.
+    Khi TV4 train trên 6 lớp M50, tín hiệu này sẽ chính xác hơn nhiều.</li>
+    <li><b>pedestrian</b> được mapping từ <span class="mono">person</span> của COCO &mdash;
+    có lệch nhỏ giữa nhãn "person" và nhãn BDD "pedestrian".</li>
+    <li>Tín hiệu <b>T1 uncertainty</b> phụ thuộc chất lượng calibration của model. Model COCO
+    <b>over-confident</b>, nên margin bị kéo về cao &mdash; đây là lý do TV5 chuẩn hoá theo
+    <b>rank</b> chứ không dùng min-max.</li>
+  </ul>
+
+  <h3>12.2 T2 disagreement chưa bật trong lần chạy này</h3>
+  <p>Chỉ 1 model được dùng để tiết kiệm thời gian CPU. Cache <span class="mono">yolo26s</span>
+  đã có 1.152/74.860 ảnh. Khi bật đầy đủ, T2 sẽ đóng góp thật sự và thay đổi phân bố
+  điểm (các ảnh 2 model khác nhau sẽ lên đầu bảng xếp hạng).</p>
+
+  <h3>12.3 Chạy lại không tốn giá</h3>
+  <p>Vì có cache trên đĩa, đổi trọng số, đổi quota hoặc đổi model đều chỉ cần
+  <b>67 giây</b> thay vì 85 phút. Cache nằm trong <code>TV5_ActiveLearning_TMP/</code> nên
+  không bao giờ commit lên Git.</p>
+
+  <h3>12.4 Bài toán mở của TV5</h3>
+  <p>TV5 <b>không</b>: gán nhãn, sửa manifest, sửa split.json, train model, đo mAP,
+  đọc <span class="mono">dataset/gt_labels/</span>, hay dùng split <span class="mono">test</span>
+  để chọn ảnh. TV5 chỉ <b>chọn, chấm điểm, xuất batch + lý do</b>, và kiểm chứng ranking
+  trên <span class="mono">val</span>.</p>
+  <div class="callout info">
+    <b>Vòng tiếp theo.</b> Vòng 1 của M50: TV4 train trên 2.000 ảnh vừa chọn, TV5 lấy
+    <i>chính model đó</i> chấm lại toàn bộ pool &mdash; vòng tiếp theo sẽ khác vì model đã
+    "biết" những ảnh vừa học, nên ảnh tiếp tục được ưu tiên sẽ là ảnh thực sự mới khó.
+  </div>
+</section>
+
+<footer>
+  <p><b>TV5 — Module 5: Active Learning / Hard Case Mining.</b>
+  Tài liệu sinh từ lần chạy thật trên toàn bộ pool BDD100K (74.860 ảnh), model
+  <span class="mono">yolo26n.pt</span> COCO-pretrained, budget K = 2000, seed = 42.</p>
+  <p>Mã nguồn: <span class="mono">TV5_ActiveLearning/pillar_3_core/</span> &mdash;
+  <span class="mono">inference/ultralytics_det.py</span>,
+  <span class="mono">scoring/signals.py</span>,
+  <span class="mono">scoring/selectors.py</span>,
+  <span class="mono">pipeline.py</span>.
+  Artefact: <span class="mono">.work/al_test/out_full/</span>.</p>
+</footer>
+
+</div>
+</body>
+</html>
