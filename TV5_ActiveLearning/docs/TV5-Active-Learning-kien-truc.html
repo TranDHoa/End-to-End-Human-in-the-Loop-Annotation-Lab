@@ -174,7 +174,7 @@ footer{border-top:1px solid var(--line-soft);margin-top:56px;padding-top:22px;co
     <span class="chip"><b>Repo đích:</b> End-to-End-Human-in-the-Loop-Annotation-Lab</span>
     <span class="chip"><b>Module:</b> TV5_ActiveLearning/</span>
     <span class="chip ok">Bộ hiện tại: BDD100K · 79.860 ảnh · 6 class</span>
-    <span class="chip warn">Trạng thái: đặc tả — chưa triển khai</span>
+    <span class="chip ok">Trạng thái: đã triển khai (32 test pass)</span>
   </div>
 </header>
 
@@ -614,7 +614,8 @@ image_id
 │
 ├── inference/           <span class="c">◄── chạy model, giữ ma trận xác suất</span>
 │   ├── base.py              Detector ABC
-│   ├── ultralytics_det.py   YOLO26 / RT-DETR, forward thô + NMS tự quản lý
+│   ├── ultralytics_det.py   YOLO26, forward thô + NMS tự quản lý
+│   ├── rtdetr_det.py        RT-DETR: query set + logit, NMS-free (.pt / .onnx)
 │   └── cache.py             cache điểm thô theo (ckpt_sha, image_md5)
 │
 ├── scoring/             <span class="c">◄── TẦNG 2: tín hiệu</span>
@@ -880,6 +881,7 @@ image_id
     <b>Bẫy 6 class của BDD100K.</b> Nếu model thứ hai (RT-DETR) được train trên taxonomy <b>khác</b> — ví dụ COCO 80 class —
     thì mọi “mismatch” sẽ là do <b>khác nhãn hệ thống</b>, không phải do mơ hồ. Trước khi dùng T2,
     <b>phải</b> kiểm tra <code>model2.names</code> khớp đúng 6 class <b>theo cùng thứ tự</b>.
+    Lưu ý: mội lới <b>KHÔNG</b> có trong <code>class_map</code> phải bị <b>LOạI</b> (giá trị <code>-1</code>), không fallback về <code>class_id</code> gốc — vì id COCO trùng id taxonomy M50. Đo đước trên split <code>val</code> (có GT thật): sau khi sửa, <code>traffic sign</code> lệch <b>81 pp</b> do COCO chỉ có "stop sign", các lới khác khớp trong 1–2 pp.
     Cùng lý do: model thứ hai phải <b>không</b> dùng lại người gán cho cùng ảnh.
   </div>
 

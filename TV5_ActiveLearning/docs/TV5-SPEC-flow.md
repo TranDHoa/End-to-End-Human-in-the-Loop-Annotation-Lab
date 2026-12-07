@@ -1,12 +1,33 @@
 # TV5 — Module 5: Kiến trúc code & luồng chạy
 
+> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-07** (sau vòng thử nghiệm
+> BDD100K 3.000 ảnh). Xem §0.1 để biết những gì đã thay đổi.
+
 Đặc tả **kiến trúc code** của Mục 5, theo 4 tầng (pillar), kèm hợp đồng Input/Output.
 
 Tài liệu liên quan:
 - Đặc tả luồng chạy (file nào / hàm nào / tính năng gì): **file này**
-- Đặc tả Input: `TV5-SPEC-input.html`
-- Đặc tả Output: `TV5-SPEC-output.html`
+- Đặc tả Input: `TV5-SPEC-input.md`
+- Đặc tả Output: `TV5-SPEC-output.md`
 - Đặc tả kiến trúc & thuật toán (bản đầy đủ): `Docs/TV5-Active-Learning-kien-truc.html`
+
+---
+
+## 0.1 Những gì đã thay đổi (2026-12-07)
+
+Bản này được đồng bộ lại sau vòng thử nghiệm thực tế trên BDD100K 3.000 ảnh.
+Những điểm **khác** so với bản đặc tả đầu tiên:
+
+| # | Thay đổi | Vị trí | Ảnh hưởng |
+|---|---|---|---|
+| 1 | **Backend RT-DETR riêng** (`framework: rtdetr`) | `pillar_3_core/inference/rtdetr_det.py` | RT-DETR có layout head khác YOLO ⇒ cần backend riêng để giữ **vector xác suất**. |
+| 2 | **Export ONNX raw-decoder** | `scripts/export_rtdetr_onnx.py` | Export ONNX chuẩn mất xác suất ⇒ graph riêng với output `dec_bboxes`/`dec_scores`. |
+| 3 | **Sửa bug `_map_class`** | `pillar_3_core/inference/ultralytics_det.py` | Lớp COCO ngoài taxonomy **loại bỏ** thay vì fallback về id gốc. Lệch class tối đa **81 pp** trước khi sửa. |
+| 4 | **`class_map` theo tên** | §3.1.1 của SPEC-input | Ưu tiên khoá tên; khoá số ghi đè. |
+| 5 | **Bộ dataset `bdd100k_3000`** | `configs/datasets.yaml` | Đường dẫn **tuyệt đối** được chấp nhận cho `root`. |
+| 6 | **Model thứ hai không nạp được ⇒ không fail** | `pillar_3_core/pipeline.py` | Warning + tắt T2, vòng vẫn chạy. |
+| 7 | **5 test mới** (`TestTaxonomyMapping`) | `tests/test_module5.py` | Tổng số test: 19 → **32**. |
+| 8 | **Cảnh báo quota class không đạt** | `pillar_3_core/pipeline.py` | `traffic sign` không đạt được với COCO pretrained ⇒ phải báo cáo. |
 
 ---
 
@@ -81,6 +102,7 @@ End-to-End-Human-in-the-Loop-Annotation-Lab/
     │   ├── inference/
     │   │   ├── base.py                    #   Detector (ABC)
     │   │   ├── ultralytics_det.py         #   forward thô + NMS tự quản lý
+    │   │   ├── rtdetr_det.py              #   backend RT-DETR (query + logit)
     │   │   └── mock_detector.py           #   backend giả lập deterministic
     │   ├── scoring/
     │   │   ├── signals.py                 #   T1..T6 + normalise + aggregate
@@ -91,9 +113,10 @@ End-to-End-Human-in-the-Loop-Annotation-Lab/
     │   ├── run_module5.py                 # entrypoint CLI
     │   ├── simulate_pipeline_call.py      # MÔ PHỎNG lệnh gọi từ pipeline/app
     │   ├── validate_selection.py          # kiểm tra contract với script 04
+    │   ├── export_rtdetr_onnx.py          # export RT-DETR raw-decoder sang ONNX
     │   └── calibration_report.py          # kiểm chứng ranking trên val
     ├── docs/                              # đặc tả (flow / input / output)
-    └── tests/test_module5.py              # 19 unit + contract test
+    └── tests/test_module5.py              # 32 unit + contract test
 │
 └── TV5_ActiveLearning_TMP/                # ═══ RUNTIME — KHÔNG commit ═══
     ├── .gitignore                         #   chặn mọi thứ bên trong
@@ -260,7 +283,8 @@ eligible ⇔ base_split == pool_split
 | File | Hàm | Chức năng |
 |---|---|---|
 | `base.py` | `Detector` (ABC) | `predict(path) -> ImagePrediction`; `info()` |
-| `ultralytics_det.py` | `UltralyticsDetector` | Forward thô + NMS tự quản lý |
+| `ultralytics_det.py` | `UltralyticsDetector` | Forward thô + NMS tự quản lý (YOLO26) |
+| `rtdetr_det.py` | `RTDETRDetector` | Backend RT-DETR: query set + logit, `.pt` hoặc `.onnx` |
 | `mock_detector.py` | `MockDetector`, `build_detector` | Backend giả lập deterministic |
 
 #### Vấn đề kỹ thuật then chốt
@@ -268,9 +292,52 @@ Ultralytics `predict()` trả `boxes.data = [x1,y1,x2,y2,conf,cls]` — **chỉ 
 
 ⇒ `UltralyticsDetector._forward_with_probs()` chạy mạng trực tiếp, softmax trên chiều class, decode box, và **tự chạy NMS** (`torchvision.ops.nms`) để giữ vector xác suất của mọi box sống sót.
 
+#### Ba backend, ba layout head khác nhau
+
+| Backend | Layout head | Box | Class | NMS |
+|---|---|---|---|---|
+| `ultralytics` | `(B, 4+nc, A)` | pixel canvas | sigmoid / anchor | **TV5 tự chạy** |
+| `rtdetr` | `(B, Q=300, 4)` + `(B, Q, nc)` | **chuẩn hoá** `cx,cy,w,h` | **logit** | không (NMS-free) |
+| `mock` | — | pixel canvas | vector giả | không |
+
+**Hệ quả bắt buộc của layout RT-DETR:**
+- tiền xử lý phải là **kéo căng** (`scale_fill=True`), không letterbox — đúng theo cách
+  RT-DETR được huấn luyện;
+- box chuẩn hoá phải nhân lại theo kích thước ảnh gốc:
+  \(x_1 = (c_x - w/2)\cdot W\), \(y_1 = (c_y - h/2)\cdot H\);
+- logit phải đi qua **sigmoid** trước khi chiếu lên taxonomy;
+- phép chiếu COCO→taxonomy được viết lại bằng **numpy** (`_project_numpy`) vì ONNX
+  dùng phần lớn thời gian trong graph ⇒ numpy nhanh hơn torch ~10× ở cỡ dữ liệu này.
+
+#### Export ONNX raw-decoder
+
+`scripts/export_rtdetr_onnx.py` bọc `model.model` bằng một module trả **2 output thô**:
+
+```
+dec_bboxes (B, 300, 4)      # cx, cy, w, h chuẩn hoá
+dec_scores (B, 300, 80)     # logit COCO
+```
+
+> Export ONNX chuẩn của Ultralytics chỉ trả kết quả **sau NMS** ⇒ mất vector xác suất ⇒
+> T1 không dùng được. Đây là lý do có script riêng.
+
+Đo trên CPU: `.pt` ≈ **1,19 img/s** → `.onnx` ≈ **1,63–2,32 img/s**.
+
 #### `build_detector(spec, root, n_classes)`
 - `spec.framework == "mock"` ⇒ `MockDetector` (seed derive từ `model_id` bằng `zlib.crc32` ⇒ **hai model mock khác seed ⇒ khác nhau**, để tín hiệu disagreement được test thật).
+- `spec.framework in ("rtdetr", "ultralytics_rtdetr")` ⇒ `RTDETRDetector` (chọn `.pt`/`.onnx` theo đuôi file).
 - ngược lại ⇒ `UltralyticsDetector`; thiếu file `.pt` ⇒ raise `FileNotFoundError` với hướng dẫn dùng `mode=mock`.
+
+#### Phép chiếu taxonomy — lớp ngoài taxonomy bị loại
+
+`UltralyticsDetector._map_class()` trả **`-1`** cho mọi lớp không có trong `class_map`
+⇒ lớp đó **không** được giữ lại trong kết quả.
+
+> **Đây là sửa lỗi quan trọng (2026-12-07).** Bản cũ fallback về `class_id` gốc.
+> Vì id COCO trùng id taxonomy M50, `bicycle`(1) bị đọc thành `bus`(1),
+> `motorcycle`(3) thành `traffic sign`(3), `airplane`(4) thành `traffic light`(4).
+> Đo trên `val` (có GT): `traffic sign` lệch **−81 pp**, `traffic light` **−56 pp**.
+> Bất biến được ghim bằng `tests/test_module5.py::TestTaxonomyMapping`.
 
 ### 5.2 `scoring/signals.py` — 6 tín hiệu
 
@@ -319,6 +386,28 @@ load_pool (TẦNG 2)
   → RunResult
 ```
 
+#### Xử lý khi model thứ hai không dùng được
+
+Trong `_stream_round()`:
+
+| Tình huống | Hành động |
+|---|---|
+| Model thứ hai nạp lỗi (`FileNotFoundError` / `RuntimeError`) | warning `"secondary model unavailable (...)"`; **trọng số `disagreement` → 0**; vòng vẫn chạy bằng T1/T3/T4/T5/T6 |
+| Model thứ hai bị tắt (`enabled: false`) | `disagreement` → 0, không có warning |
+| Model **chính** lỗi | `raise ValueError` ⇒ vòng fail (đúng: không có model thính thì không chấm được pool) |
+
+#### Kiểm tra quota sau khi cắt
+
+`check_quotas()` chạy **sau** khi cắt. Nếu quota class không đạt (ví dụ `traffic sign`
+khi dùng COCO pretrained — xem SPEC-input §4.6), TV5 ghi **warning**:
+
+```
+quota not fully satisfied: class quota 'traffic sign': 65/140 images (target 20%)
+```
+
+Đây là hành vi **đúng**: quota là heuristic, không đạt được thì phải báo cáo chứ
+không được im lặng.
+
 ### 5.5 `artifacts.py` & `reporting.py`
 - `write_selection` → `selected_images.csv` (đúng format script 04).
 - `build_score_rows` / `write_scores` → `scores.csv` (39 cột).
@@ -336,6 +425,7 @@ load_pool (TẦNG 2)
 | `simulate_pipeline_call.py` | `python TV5_ActiveLearning/scripts/simulate_pipeline_call.py --dataset mock_v1 --mode mock` | **Mô phỏng lệnh gọi** của pipeline/app: dựng payload JSON → ghi ra `TV5_ActiveLearning_TMP/outputs/pipeline_request.json` → gọi Pillar 0 y hệt. |
 | `validate_selection.py` | `python ... --selected TV5_ActiveLearning_TMP/outputs/round_1/selected_images.csv` | Kiểm tra selection khớp contract `04_update_al_round.py`. |
 | `calibration_report.py` | `python ... --dataset bdd100k_v1` | Kiểm chứng ranking trên `val` (Spearman score↔error). |
+| `export_rtdetr_onnx.py` | `python TV5_ActiveLearning/scripts/export_rtdetr_onnx.py` | Export RT-DETR thành ONNX với **output thô** (`dec_bboxes`/`dec_scores`) để giữ vector xác suất. Chỉ cần chạy 1 lần cho mỗi checkpoint. |
 
 ### Payload mà pipeline/app sẽ gửi
 
@@ -354,6 +444,11 @@ load_pool (TẦNG 2)
 ```
 
 Trường nào không có ⇒ lấy từ `configs/active_learning.yaml`.
+
+> **Lưu ý về `models.secondary`.** Khối `models` trong payload **không** map thẳng vào
+> `ALRequest`: `run_module5.py` gom lại thành `primary_model` / `secondary_model`.
+> `framework` và `class_map` **không** đi qua payload ⇒ lấy từ YAML. Nếu muốn đổi
+> backend (vd `rtdetr`) thì phải sửa YAML hoặc gọi `load_al_config(..., overrides=...)`.
 
 ---
 
@@ -379,7 +474,8 @@ Khai báo bộ dữ liệu: `adapter`, `root`, `pool_split`, `manifest`, cột k
 ## 8. Kiểm thử
 
 ```bash
-python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 19 test
+python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 32 test
+python -m pytest TV5_ActiveLearning/tests -q                        # 32 test
 python TV5_ActiveLearning/scripts/simulate_pipeline_call.py --dataset mock_v1 --mode mock
 python TV5_ActiveLearning/scripts/validate_selection.py --dataset mock_v1 --mode mock --selected TV5_ActiveLearning_TMP/outputs/round_1/selected_images.csv
 python TV5_ActiveLearning/scripts/calibration_report.py --dataset mock_v1 --mode mock
@@ -395,10 +491,15 @@ python TV5_ActiveLearning/scripts/calibration_report.py --dataset mock_v1 --mode
 | `TestRankNormalisation` | rank trải 0..1 |
 | `TestSelectionContractWithTv1` | `canonical_image_ids` khớp `selected_names()` của TV1 |
 | `TestEndToEnd` | chạy trọn pipeline mock → 3 file bắt buộc + selection trọn nhóm + `scores.csv` tự tái tạo được score |
+| `TestMockFidelityToTV1` | hash/group_id/split.json của mock khớp công thức TV1 |
+| `TestArchitectureInvariants` | pre-label **không** được đọc; round 0 bị từ chối; round 1 dùng checkpoint TV4 |
+| **`TestTaxonomyMapping`** | *(mới 2026-12-07)* lớp COCO ngoài taxonomy bị loại (`-1`); khoá tên/khoá số; identity khi không có map |
 
 ---
 
 ## 9. Vận hành thật với BDD100K
+
+### 9.1 Production (dataset do TV1 quản lý)
 
 ```bash
 # 1) lấy dữ liệu + model vòng trước
@@ -427,3 +528,36 @@ git commit -m "active-learning: round 1 hard-case selection"
 > **Lưu ý.** Với BDD100K thật, `models.primary.path` phải trỏ tới checkpoint thật của TV4
 > (`artifacts/models/round_0/best.pt`). Nếu chưa có, chạy `mode=mock` chỉ để kiểm tra code,
 > **không** được dùng kết quả mock để giao cho TV1.
+
+### 9.2 Thực nghiệm trên `bdd100k_3000` (đã chạy 2026-12-07)
+
+```bash
+# cấu hình riêng cho vòng thực nghiệm
+python TV5_ActiveLearning/scripts/run_module5.py \
+    --config TV5_ActiveLearning/configs/active_learning_bdd100k_extracted.yaml \
+    --dataset-id bdd100k_3000 --round 1
+```
+
+| Thông số | Giá trị |
+|---|---|
+| Model chính | `yolo26n.pt` (COCO pretrained, `framework: ultralytics`) |
+| Model thứ hai | `rtdetr-l-raw.onnx` (`framework: rtdetr`) |
+| Pool | 2.091 ảnh · K = 700 |
+| Thời gian | 1.554 s (≈ 26 phút, CPU 4 lõi) |
+| Kết quả | 700 ảnh chọn · 684 ảnh có disagreement > 0 |
+| Warning | quota `traffic sign` 65/140 (giới hạn tập nhãn COCO — SPEC-input §4.6) |
+
+Artefact: `TV5_ActiveLearning_TMP/outputs/bdd100k_3000_r1/`
+(`selected_images.csv`, `scores.csv`, `mining_report.md`, `run_meta.json`,
+`run_result.json`, `rankings/full.csv`).
+
+> **Khác biệt quan trọng với production.** Vòng thực nghiệm dùng **checkpoint COCO
+> pretrained**, không phải checkpoint TV4 — vì TV4 chưa có checkpoint trong repo.
+> Điều đó làm `traffic sign` không đạt được quota (§4.6). Ở production, TV5 luôn
+> dùng checkpoint TV4 (đã huấn luyện trên taxonomy M50) nên giới hạn này không còn.
+
+### 9.3 Cache dự đoán
+
+`work_dir/cache/<model_id>/<image_id>.json` lưu box + vector xác suất của từng ảnh.
+Nhờ đó, đổi trọng số hay đổi quota thì **chấm lại** pool gần như tức thì, không phải
+chạy lại inference. Cache **không** commit.

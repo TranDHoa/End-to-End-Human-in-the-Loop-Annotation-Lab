@@ -1,5 +1,8 @@
 # TV5 — Module 5: Đặc tả OUTPUT
 
+> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-07** (sau vòng thử nghiệm
+> BDD100K 3.000 ảnh). Xem [`TV5-SPEC-flow.md`](TV5-SPEC-flow.md) §0.1.
+
 Tài liệu này đặc tả **mọi thứ Module 5 xuất ra**, ở ba cấp:
 
 1. **Cấp trả về** — `RunResult` (tầng 0)
@@ -65,6 +68,24 @@ TV5_ActiveLearning_TMP/outputs/round_1/
 > `.gitignore` riêng chặn mọi thứ bên trong, nên `git status` luôn sạch.
 > Với bộ dữ liệu production, artefact được phát hành qua DVC (chỉ file
 > `.dvc` pointer được commit).
+
+### 2.1 Cây thực tế của vòng `bdd100k_3000_r1` (2026-12-07)
+
+```
+TV5_ActiveLearning_TMP/outputs/bdd100k_3000_r1/
+├── selected_images.csv          # 700 dòng, 1 cột
+├── scores.csv                   # 2.091 dòng, 39 cột
+├── mining_report.md             # 8 mục (không có mục Errors ⇒ không có lỗi)
+├── run_meta.json
+├── run_result.json
+├── rankings/full.csv            # 2.091 dòng, 5 cột
+└── visuals/                     # (ngoài contract) ảnh chú thích cho quan sát
+    └── rank001_....jpg          #   YOLO26n viền đậm, RT-DETR viền đứt
+```
+
+> **`visuals/` không phải artefact chính thức.** Nó là thư mục **quan sát** do
+> script phụ trợ sinh ra, để con người đối chiếu trực tiếp pre-label của 2 model
+> trên ảnh. Không có trong contract, không được TV1 đọc, không commit.
 
 ---
 
@@ -145,6 +166,14 @@ Không chỉ ảnh được chọn. Lý do: (a) tái lập thứ hạng, (b) đo
 | `disagree_iou` | `1 - mean IoU` của các cặp khớp |
 | `disagree_available` | 0/1 — **0 nghĩa là không có model thứ hai**, không phải "bằng 0" |
 
+> **Ghi chú quan trọng về `disagree_available`.** Cột này phải là **0** khi model thứ hai
+> không dùng được (checkpoint lỗi, `enabled: false`, hoặc không cấu hình) — khi đó
+> TV5 **tắt** trọng số `disagreement` và báo warning. Nếu `disagree_available = 1` mà
+> `disagree_box = 0` với `disagree_cls = 0`, đó là kết quả **thật**: hai model khớp
+> nhau hoàn toàn.
+>
+> Trong vòng `bdd100k_3000_r1`: **684/700** ảnh được chọn có `disagree_box > 0`.
+
 #### Nhóm T3 — vật thể nhỏ
 
 | Cột | Nội dung |
@@ -219,6 +248,9 @@ margin=0.910(n=4) | disagree=2miss,1cls | small=0.29 | rare=2 | ctx=1 | cls=pede
 | 8 | **Warnings** | (nếu có) |
 | 9 | **Errors** | (nếu có) |
 
+> **Mục 8 và 9 chỉ xuất hiện khi có nội dung.** Vòng sạch sẽ có **8 mục** (không có
+> mục 9). Vòng `bdd100k_3000_r1` có mục 8 với 1 warning về quota `traffic sign`.
+
 Mẫu mục 3:
 
 ```markdown
@@ -242,27 +274,44 @@ Mẫu mục 3:
   "round": 1,
   "score_def_version": "al-score-v1.0",
   "seed": 42,
-  "budget_k": 2000,
   "config_sha256": "…",
   "taxonomy_sha256": "…",
+  "models": {
+    "primary":   {"id": "yolo26n-bdd100k-r0", "path": "artifacts/models/round_0/best.pt"},
+    "secondary": {"id": "rtdetr-bdd100k-r0", "path": "artifacts/models/round_0/rtdetr_best.pt"}
+  },
   "primary_model": "yolo26n-bdd100k-r0",
   "primary_model_path": "artifacts/models/round_0/best.pt",
   "secondary_model": "rtdetr-bdd100k-r0",
+  "budget_k": 2000,
   "n_pool_candidates": 74860,
   "n_scored": 74860,
   "n_selected": 2000,
   "n_group_expanded": 37,
+  "n_eligible": 71034,
   "n_rejected": 3826,
   "n_flagged": 51,
+  "n_reserved": 640,
+  "overflow_vs_budget": 0,
+  "scoring_weights": {"uncertainty": 0.35, "disagreement": 0.3, "small_object": 0.15,
+                      "rare_class": 0.1, "context": 0.05, "diversity": 0.05},
+  "scoring": {"aggregation": "max", "box_measure": "margin", "normalise": "rank",
+              "rare_classes": ["bus", "truck", "pedestrian"], "hard_contexts": [...],
+              "small_area_px": 32},
   "runtime_sec": 4213.7,
   "dataset_info": {"adapter": "manifest_csv", "base_total": 79860, "rounds": 1, "audit_status": "PASS"},
-  "selection_stats": {"n_eligible": 71034, "n_reserved": 640, "overflow_vs_budget": 0, "quota": {…}},
+  "selection_stats": {…},
   "flags": {"0000abc-…jpg": "needs_senior_review"},
   "warnings": ["…"],
   "errors": [],
   "output_dir": "TV5_ActiveLearning_TMP/outputs/round_1"
 }
 ```
+
+> **`models` (object) và `primary_model`/`secondary_model` (string) cùng tồn tại.**
+> Object `models` đến từ `config.provenance()` (dùng cho app đọc lại), còn hai
+> string là bản phẳng để tìm bằng `grep` nhanh. Cả hai cùng chứa `id` + `path`
+> ⇒ **không** có nguy cơ lệch nhau.
 
 #### Bốn lớp version bắt buộc gắn vào mỗi vòng
 
@@ -305,6 +354,8 @@ Dùng để tra cứu nhanh và cho Lab #08.
 | Bản sửa manifest | Chỉ TV1 (`04_update_al_round.py`) được sửa manifest. |
 | Bản sửa `split.json` | Như trên. |
 | `run_meta` cho round đã phát hành | Ghi đè gói đã có ⇒ cần số vòng mới. |
+| **Ảnh chú thích (visualisation)** | Là **công cụ quan sát**, không phải artefact hợp đồng. Sinh bởi script phụ trợ, đặt ở `visuals/` (ngoài `run_meta`), **không** TV1 đọc, **không** commit. |
+| **Ảnh chụp có vẽ pre-label** | TV5 không sinh ảnh; nó chỉ sinh **danh sách** ảnh cần gán. Phần "dự đoán" là của TV2. |
 
 ---
 
@@ -333,5 +384,39 @@ git diff --cached --stat
 | `scores.csv` có `rank`, `score`, `reason`, `selected` + provenance | ☐ |
 | `mining_report.md` có giải trình top-5 + giới hạn + cách tái lập | ☐ |
 | `run_meta.json` đủ 4 lớp version | ☐ |
+| **Mọi warning đã được đọc và hiểu** (đặc biệt: quota class không đạt) | ☐ |
 | `preflight_dvc.py --staged` PASS | ☐ |
 | Google Drive đã đồng bộ xong trước khi push pointer lên `main` | ☐ |
+
+---
+
+## 7. Ví dụ thực tế — vòng `bdd100k_3000_r1` (2026-12-07)
+
+| Metric | Giá trị |
+|---|---|
+| Pool ứng viên | 2.091 |
+| Chấm điểm | 2.091 (1.554 s ≈ 26 phút, CPU 4 lõi) |
+| Bị guardrail loại | 0 |
+| Được reserve bởi quota | 413 |
+| **Được chọn** | **700** |
+| Thêm do đóng nhóm rò rỉ | 0 |
+| Vượt K | 0 |
+
+**Phân bố class trong batch (coverage):**
+
+| class | ảnh | tỉ lệ |
+|---|---|---|
+| car | 700 | 100,0% |
+| bus | 246 | 35,1% |
+| truck | 431 | 61,6% |
+| traffic sign | 65 | 9,3% ⚠️ (dưới quota 20%) |
+| traffic light | 569 | 81,3% |
+| pedestrian | 494 | 70,6% |
+
+**Warning duy nhất:**
+```
+quota not fully satisfied: class quota 'traffic sign': 65/140 images (target 20%)
+```
+Nguyên nhân: checkpoint COCO pretrained **không nhận ra** lớp `traffic sign` của
+BDD100K (COCO chỉ có "stop sign") — xem SPEC-input §4.6. Ở production, TV5 dùng
+checkpoint TV4 đã huấn luyện trên taxonomy M50 nên vấn đề này không tồn tại.

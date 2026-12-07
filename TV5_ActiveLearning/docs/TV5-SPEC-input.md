@@ -1,5 +1,9 @@
 # TV5 — Module 5: Đặc tả INPUT
 
+> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-07** (sau vòng thử nghiệm
+> BDD100K 3.000 ảnh). Các thay đổi so với bản trước được ghi ở
+> [`TV5-SPEC-flow.md`](TV5-SPEC-flow.md) §0.1.
+
 Tài liệu này đặc tả **mọi thứ Module 5 nhận vào**, ở ba cấp độ:
 
 1. **Cấp lệnh gọi** — `ALRequest` (tầng 0)
@@ -39,6 +43,14 @@ Vòng N:
 
 **Hard case là độ khó *đối với mô hình vừa huấn luyện*.** Một ảnh chỉ "hard"
 khi mô hình đang chạy **chưa làm được** nó.
+
+> **Lưu ý cho vòng thực nghiệm 2026-12-07.** Vòng chạy trên `bdd100k_3000` dùng
+> **checkpoint COCO pretrained** (`yolo26n.pt` + `rtdetr-l-raw.onnx`) thay vì
+> checkpoint TV4 — vì TV4 chưa có checkpoint trong repo. Điều này **không** làm
+> sai kiến trúc (điểm vẫn đến từ inference trực tiếp trên toàn bộ pool, không
+> phải từ pre-label), nhưng có một hệ quả đã đo và ghi lại: COCO pretrained
+> **không nhận ra** lớp `traffic sign` của BDD100K ⇒ quota class đó không
+> đạt được. Xem §4.6.
 
 ### Vì sao không lấy pre-label của TV2 làm điểm số
 
@@ -176,7 +188,7 @@ datasets:
 |---|---|---|---|
 | `id` | ✅ | — | Định danh bộ dữ liệu, khớp `ALRequest.dataset_id`. |
 | `adapter` | ✅ | — | `manifest_csv` \| `generic_csv` \| `coco`. |
-| `root` | | `.` | Thư mục gốc của dataset. |
+| `root` | | `.` | Thư mục gốc của dataset. **Đường dẫn tuyệt đối được chấp nhận** (xem §2.1). |
 | `pool_split` | | `pool` | Giá trị `base_split`/`active_split` của tập ứng viên. |
 | `images_dir` | | `images` | Thư mục con chứa ảnh. |
 | `manifest` | | `metadata/data_manifest.csv` | Đường dẫn manifest (relative to `root`). |
@@ -200,6 +212,44 @@ datasets:
 | `generic_csv` | CSV phẳng: `image_id`, `path`/`image_path`, `split`, `group_id`, `md5`, `scene`... | Bộ mới layout tự do |
 | `coco` | `<root>/instances_*.json` | COCO-style detection |
 
+### 2.1 Phân giải đường dẫn
+
+`root` và `taxonomy` được phân giải theo **PROJECT ROOT** (thư mục cha của
+`TV5_ActiveLearning/`) — **nhưng** đường dẫn tuyệt đối được giữ nguyên:
+
+| `root` trong YAML | Kết quả |
+|---|---|
+| `dataset` (tương đối) | `<PROJECT_ROOT>/dataset` |
+| `C:/Hanh/BuildPharse/M50_Hanh/BDD100K_3000` (tuyệt đối) | giữ nguyên, không bị ghép thêm |
+
+> **Vì sao cần tuyệt đối.** Dataset thực nghiệm nằm **ngoài** cây repo
+> (`C:\Hanh\BuildPharse\M50_Hanh\BDD100K_3000`), trong khi dataset production nằm
+> trong repo (`dataset/`). Cả hai dùng chung một cơ chế.
+
+### 2.2 Các bộ dữ liệu đã đăng ký
+
+| `id` | `root` | Mô tả |
+|---|---|---|
+| `bdd100k_v1` | `dataset` (tương đối) | **Production** — BDD100K do TV1 tách (74.860 pool). |
+| `bdd100k_3000` | `C:/Hanh/BuildPharse/M50_Hanh/BDD100K_3000` (tuyệt đối) | **Thực nghiệm** — 3.000 ảnh từ archive đã giải nén, cân bằng class (xem §2.3). |
+| `mock_v1` | `TV5_ActiveLearning_TMP/work/mock_mock_v1` | Fixture offline cho test/demo (Pillar 1 sinh ra). |
+
+### 2.3 Bộ `bdd100k_3000` — đặc tả riêng
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Tổng | **3.000 ảnh** |
+| Split | `pool` 2.091 · `val` 451 · `test` 317 · `train_seed` 141 |
+| Nhãn | 768 ảnh `evaluation_gt` (có nhãn thật) · 2.232 ảnh `unlabeled` |
+| Nguồn | archive `BDD100K-20261206T182938Z-1-001/002.zip` → `dvc_base` → `dvc_results` |
+| Cân bằng class | theo pre-label YOLO26n **đã hiệu chỉnh** (boost = 1/recall, §4.6) |
+| Cân bằng cảnh | mỗi `scene` không vượt quá 1,35× tỉ lệ tự nhiên |
+| Ngữ cảnh | `timeofday`/`weather` giữ phân bố tự nhiên |
+| Metadata kèm theo | `metadata/prelabel_calibration.json`, `metadata/class_distribution.csv` |
+
+> **Manifest vẫn đủ 17 cột** — cùng schema production, nên TV1 đọc được như
+> một bộ dữ liệu bình thường.
+
 ---
 
 ## 3. Cấp cấu hình — `configs/active_learning.yaml`
@@ -211,7 +261,7 @@ models:
   primary:
     path: artifacts/models/round_0/best.pt
     id: yolo26n-bdd100k-r0
-    framework: ultralytics      # ultralytics | mock
+    framework: ultralytics      # ultralytics | rtdetr | mock
     imgsz: 640
     conf_thresh: 0.05
     iou_thresh: 0.50
@@ -224,19 +274,97 @@ models:
 ```
 | Trường | Mặc định | Ràng buộc |
 |---|---|---|
-| `path` | — | **Bắt buộc** nếu model được dùng. Phải tồn tại. |
+| `path` | — | **Bắt buộc** nếu model được dùng. Phải tồn tại. `.pt` hoặc `.onnx`. |
 | `id` | tên file | Định danh ghi vào `scores.csv` (provenance). |
-| `framework` | `ultralytics` | `mock` = dùng detector giả lập (chỉ để test). |
+| `framework` | `ultralytics` | `ultralytics` = YOLO (head có class channel); `rtdetr` = RT-DETR (head là query set); `mock` = detector giả lập (chỉ để test). |
 | `imgsz` | `640` | Kích thước inference. |
 | `conf_thresh` | `0.05` | **Phải thấp** — cần box yếu để tính margin. |
-| `iou_thresh` | `0.5` | Ngưỡng NMS (TV5 tự chạy NMS). |
+| `iou_thresh` | `0.5` | Ngưỡng NMS (TV5 tự chạy NMS; RT-DETR vốn NMS-free). |
 | `device` | `cpu` | `cpu` \| `cuda:0` (tự nhảy lên CUDA nếu có). |
 | `enabled` | `true` | Tắt ⇒ bỏ qua model thứ hai. |
-| `class_map` | `{}` | Map id class của model → id taxonomy. **Bắt buộc nếu khác thứ tự.** |
+| `class_map` | `{}` | Map class của model → id taxonomy. **Bắt buộc nếu khác thứ tự.** |
 
 > **Cảnh báo quan trọng về `class_map`.** Nếu model thứ hai dùng taxonomy khác (ví dụ COCO 80 class),
 > mọi "mismatch" sẽ do khác hệ thống nhãn chứ không phải mơ hồ mô hình.
 > Luôn kiểm tra `model.names` khớp 6 class theo cùng thứ tự trước khi bật tín hiệu disagreement.
+
+#### 3.1.1 `class_map` — khoá **theo tên**, không theo số
+
+`class_map` được phân giải theo thứ tự ưu tiên:
+
+1. khoá **số** (`"2": 0`) — ghi đè tên, dùng khi checkpoint không có tên đọc được;
+2. khoá **tên** (`"car": 0`) — cách khuyến nghị;
+3. khoá **tên không phân biệt hoa thường** (`"Traffic Sign": 3`).
+
+**Một lớp KHÔNG có trong `class_map` ⇒ bị loại (`-1`), không được giữ lại.**
+
+> **Lý do — đây là bug đã sửa ngày 2026-12-07.** Bản cũ fallback về `class_id` gốc khi
+> lớp không có trong map. Vì id của COCO **trùng** id của taxonomy M50, phép chiếu
+> bị hỏng âm thầm:
+>
+> | COCO | thực tế | bị hiểu thành | hậu quả |
+> |---|---|---|---|
+> | 1 `bicycle` | không thuộc taxonomy | `bus` (taxonomy 1) | bus bị thổi phồng |
+> | 3 `motorcycle` | không thuộc taxonomy | `traffic sign` (3) | traffic sign bị thổi phồng |
+> | 4 `airplane` | không thuộc taxonomy | `traffic light` (4) | traffic light bị thổi phồng |
+>
+> Đo được trên split `val` (có GT thật): `traffic sign` bị lệch **−81 pp**, `traffic light`
+> **−56 pp**, `pedestrian` **−13 pp**. Sau khi sửa, còn lệch **−81 pp** ở `traffic sign`
+> (giới hạn thật của tập nhãn COCO — xem §4.6) và các lớp khác khớp trong **1–2 pp**.
+>
+> Bất biến này được ghim bằng test:
+> `tests/test_module5.py::TestTaxonomyMapping` (5 test).
+
+#### 3.1.2 Ánh xạ COCO → taxonomy M50 (6 class)
+
+| COCO | taxonomy M50 | Ghi chú |
+|---|---|---|
+| `person` (0) | `pedestrian` (5) | |
+| `car` (2) | `car` (0) | |
+| `bus` (5) | `bus` (1) | recall thấp trên BDD100K |
+| `truck` (7) | `truck` (2) | |
+| `traffic light` (9) | `traffic light` (4) | |
+| `stop sign` (11) | `traffic sign` (3) | ⚠️ **không tương đương** — xem §4.6 |
+| — | `traffic sign` | ⚠️ **COCO không có lớp này** — xem §4.6 |
+
+> `stop sign` là **biển báo dạng hộp tam giác** (Mỹ), còn `traffic sign` của BDD100K là
+> **mọi biển báo** (kể cả vò tròn, chữ nhật, đèn tín hiệu gắn cột…). Ánh xạ này chỉ
+> "bắt được" một phần nhỏ biển báo ⇒ `traffic sign` **luôn** là class có recall thấp nhất.
+
+### 3.1.3 `framework: rtdetr` — backend riêng
+
+RT-DETR **không** dùng được `UltralyticsDetector` vì layout head khác hẳn:
+
+| Backend | Layout head | Box | Class |
+|---|---|---|---|
+| `ultralytics` (YOLO26) | `(B, 4+nc, A)` | đã decode ra pixel canvas | sigmoid score mỗi anchor |
+| `rtdetr` | `(B, Q=300, 4)` + `(B, Q, nc)` | **chuẩn hoá** `cx,cy,w,h` | **logit** (chưa sigmoid) |
+
+Backend `rtdetr` (`pillar_3_core/inference/rtdetr_det.py`) xử lý:
+- **tiền xử lý**: `scale_fill=True` — ảnh bị **kéo căng** ra canvas vuông (không letterbox),
+  đúng theo cách RT-DETR được huấn luyện;
+- **không NMS**: RT-DETR NMS-free theo thiết kế (one-to-one query assignment);
+- **phục hồi xác suất**: sigmoid trên logit → phân phối taxonomy → **vector xác suất đầy đủ**,
+  giống hệt backend YOLO ⇒ T1/T2 hoạt động như nhau.
+
+**Hai định dạng checkpoint:**
+
+| Đuôi | Cách nạp | Ghi chú |
+|---|---|---|
+| `.pt` | `ultralytics.RTDETR` | chậm hơn trên CPU |
+| `.onnx` | `onnxruntime` | **bắt buộc** với bản export *raw decoder*, xem dưới |
+
+> **Vì sao cần export ONNX riêng.** Export ONNX chuẩn của Ultralytics chỉ trả kết quả
+> **sau NMS** (`[x1,y1,x2,y2,conf,cls]`) ⇒ **mất vector xác suất** ⇒ không tính được
+> margin/entropy ⇒ T1 không hoạt động. Vì vậy `scripts/export_rtdetr_onnx.py` export
+> graph với **2 output thô**: `dec_bboxes (B,300,4)` và `dec_scores (B,300,80)`.
+>
+> Đo trên CPU: `.pt` ≈ 1,19 img/s → `.onnx` ≈ 1,63–2,32 img/s (tùy số luồng).
+
+> **Lưu ý về index của output.** `model.model(x)` trả `(y, x)`; `x` =
+> `(dec_bboxes, dec_scores, enc_bboxes, enc_scores, dn_meta)`. **Chỉ `x[0]` và `x[1]`
+> là output của decoder** (kết quả cuối); `x[2]`, `x[3]` là đề xuất của encoder,
+> chỉ dùng làm seed cho query khi huấn luyện. Lấy nhầm index ⇒ kết quả sai lệch hoàn toàn.
 
 ### 3.2 `budget`
 | Trường | Mặc định | Ý nghĩa |
@@ -351,11 +479,15 @@ Yêu cầu: `status == "CONFIRMED"`, danh sách `classes[]` mỗi phần tử c�
 
 | Loại | Đường dẫn | Nguồn | Yêu cầu |
 |---|---|---|---|
-| Chính | `models.primary.path` | **TV4** — mô hình vừa huấn luyện trong vòng này | File `.pt` tồn tại; nạp được; `model.names` khớp taxonomy |
+| Chính | `models.primary.path` | **TV4** — mô hình vừa huấn luyện trong vòng này | File `.pt`/`.onnx` tồn tại; nạp được; `model.names` khớp taxonomy |
 | Thứ hai | `models.secondary.path` | **TV4** — mô hình thứ hai (VD: RT-DETR) | Như trên; **cùng taxonomy 6 class** nếu bật tín hiệu disagreement |
 
 > Model thiếu file ⇒ `FileNotFoundError` với hướng dẫn dùng `mode=mock`.
 > (Chỉ dùng mock để kiểm tra code — **không** dùng kết quả mock để giao TV1.)
+>
+> Nếu **model thứ hai** không nạp được ⇒ TV5 **không** fail: nó ghi warning
+> `"secondary model unavailable (...)"` và **tắt** tín hiệu disagreement
+> (trọng số về 0) ⇒ vòng vẫn chạy bằng T1/T3/T4/T5/T6.
 
 > **Không có pre-label trong danh sách này.** Xem §0 để hiểu vì sao TV5 chấm
 > điểm bằng checkpoint TV4 chứ không dùng output của TV2. Tín hiệu
@@ -366,9 +498,42 @@ Yêu cầu: `status == "CONFIRMED"`, danh sách `classes[]` mỗi phần tử c�
 `<root>/<eval_split>/labels/<stem>.txt`, định dạng YOLO 5 cột: `class x_center y_center width height`.
 Dùng cho `calibration_report.py`. **Không bao giờ** dùng split `test`.
 
+### 4.6 Giới hạn thật của tập nhãn COCO trên BDD100K
+
+Đây là ràng buộc **của dữ liệu**, không phải lỗi code — và nó ảnh hưởng trực tiếp
+tới việc cân bằng class và tới quota của vòng.
+
+Đo trên split `val` (1.000 ảnh **có GT thật**), so sánh GT với pre-label YOLO26n
+(`conf=0.05`):
+
+| class | GT presence | pre-label | recall | boost = 1/recall | dùng được? |
+|---|---|---|---|---|---|
+| `car` | 99,20% | 99,00% | **99,19%** | 1,01× | ✅ |
+| `truck` | 26,90% | 41,70% | **71,75%** | 1,39× | ✅ |
+| `traffic light` | 56,00% | 68,10% | **85,71%** | 1,17× | ✅ |
+| `pedestrian` | 31,30% | 39,90% | **79,55%** | 1,26× | ✅ |
+| `bus` | 13,00% | 21,50% | **55,38%** | 1,81× | ✅ |
+| `traffic sign` | 81,90% | 3,90% | **4,76%** | — | ❌ |
+
+**Hệ quả bắt buộc:**
+
+1. **`traffic sign` không thể cân bằng bằng pre-label.** Tập nhãn COCO không có
+   lớp "traffic sign"; chỉ có "stop sign" (một loại biển báo cụ thể). Recall 4,76%
+   ⇒ **không thể ước lượng sự hiện diện của class này từ pre-label**.
+   → Quota `traffic sign` (20% trong config) phải được **round tự xử lý**,
+   và **phải được báo cáo là warning** khi không đạt.
+2. **Các class khác được hiệu chỉnh bằng boost = 1/recall** trước khi cân bằng,
+   để mẫu không bị chi phối bởi ảnh chỉ có car.
+3. **Số đo calibration phải được lưu lại** cùng dataset
+   (`metadata/prelabel_calibration.json`) để vòng sau tái lập được.
+
+> **Khuyến nghị cho production.** Nếu cần cân bằng `traffic sign` thật sự, phải dùng
+> checkpoint **đã huấn luyện trên taxonomy M50** (output của TV4), không phải COCO
+> pretrained. TV5 chấm pool bằng checkpoint TV4 nên ở vòng ≥ 2 vấn đề này tự biến mất.
+
 ---
 
-## 5. Bảng kiểm tra đầu vào (V1–V7)
+## 5. Bảng kiểm tra đầu vào (V1–V10)
 | ID | Kiểm tra | Nơi thực hiện | Khi fail |
 |---|---|---|---|
 | V1 | pool không rỗng | `pillar_2_input_loader/loader.py::load_pool` | raise `ValueError` |
@@ -381,6 +546,10 @@ Dùng cho `calibration_report.py`. **Không bao giờ** dùng split `test`.
 | V8 | config hợp lệ (seed, budget, weights, quota) | `shared/config.py::load_al_config` | raise `ConfigError` |
 | V9 | taxonomy `CONFIRMED` | `shared/config.py::taxonomy_from` | raise `ConfigError` |
 | V10 | checkpoint nạp được, `names` khớp | `pillar_3_core/inference/ultralytics_det.py` | raise `FileNotFoundError` / `ValueError` |
+
+> **V10 chỉ áp cho model *chính*.** Model *thứ hai* không nạp được ⇒ **không** raise:
+> TV5 ghi warning và **tắt** tín hiệu disagreement (trọng số → 0) để vòng vẫn chạy.
+> Xem §3.1 và `pillar_3_core/pipeline.py::_stream_round`.
 
 ---
 

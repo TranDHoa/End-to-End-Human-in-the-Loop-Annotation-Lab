@@ -126,6 +126,14 @@ def build_detector(spec: Any, *, root: Path | None = None, n_classes: int = 6):
         seed = zlib.crc32(spec.id.encode("utf-8")) % (2 ** 31)
         return MockDetector(spec.id, root=root, n_classes=n_classes, seed=seed,
                             conf_thresh=spec.conf_thresh, iou_thresh=spec.iou_thresh)
+    if framework in ("rtdetr", "ultralytics_rtdetr"):
+        from .rtdetr_det import RTDETRDetector
+
+        return RTDETRDetector(spec.id, weights, imgsz=spec.imgsz,
+                              conf_thresh=spec.conf_thresh, iou_thresh=spec.iou_thresh,
+                              device=spec.device, class_map=spec.class_map,
+                              n_classes=n_classes,
+                              cache_dir=getattr(spec, "cache_dir", None))
     if not weights.is_file():
         raise FileNotFoundError(
             f"checkpoint not found: {weights}. "

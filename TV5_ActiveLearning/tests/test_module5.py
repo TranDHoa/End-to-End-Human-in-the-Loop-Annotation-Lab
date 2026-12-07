@@ -596,5 +596,69 @@ class TestArchitectureInvariants(unittest.TestCase):
         self.assertIn("r0", config.primary.id)
 
 
+class TestTaxonomyMapping(unittest.TestCase):
+    """The COCO -> taxonomy projection must not leak foreign classes.
+
+    The COCO ids overlap the M50 taxonomy ids, so a naive "fall back to the
+    raw class id" corrupts the result: ``bicycle`` (COCO 1) would be counted
+    as ``bus`` (taxonomy 1), ``motorcycle`` (COCO 3) as ``traffic sign`` and
+    ``airplane`` (COCO 4) as ``traffic light``.  The measured effect was a
+    class balance that was off by up to 80 percentage points.
+    """
+
+    CLASS_MAP = {"car": 0, "bus": 1, "truck": 2, "traffic sign": 3,
+                 "traffic light": 4, "pedestrian": 5, "person": 5, "stop sign": 3}
+
+    def _detector(self):
+        from TV5_ActiveLearning.pillar_3_core.inference.ultralytics_det import UltralyticsDetector
+
+        class _Stub(UltralyticsDetector):
+            """Bypasses the model loading: the mapping is a pure function."""
+
+            def __init__(self, names: dict[int, str], class_map: dict) -> None:
+                self._names = names
+                self.class_map = class_map
+
+            @property
+            def names(self) -> dict[int, str]:
+                return self._names
+
+        names = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle",
+                 4: "airplane", 5: "bus", 6: "train", 7: "truck",
+                 9: "traffic light", 11: "stop sign"}
+        return _Stub(names, dict(self.CLASS_MAP))
+
+    def test_known_classes_map_by_name(self) -> None:
+        detector = self._detector()
+        self.assertEqual(detector._map_class(0), 5)   # person  -> pedestrian
+        self.assertEqual(detector._map_class(2), 0)   # car     -> car
+        self.assertEqual(detector._map_class(5), 1)   # bus     -> bus
+        self.assertEqual(detector._map_class(7), 2)   # truck   -> truck
+        self.assertEqual(detector._map_class(9), 4)   # traffic light
+        self.assertEqual(detector._map_class(11), 3)  # stop sign -> traffic sign
+
+    def test_foreign_classes_are_dropped(self) -> None:
+        detector = self._detector()
+        for coco_id, name in [(1, "bicycle"), (3, "motorcycle"), (4, "airplane"),
+                              (6, "train"), (8, "boat")]:
+            self.assertEqual(detector._map_class(coco_id), -1,
+                             f"COCO {coco_id} ({name}) is outside the taxonomy")
+
+    def test_numeric_key_overrides_the_name(self) -> None:
+        detector = self._detector()
+        detector.class_map = dict(self.CLASS_MAP)
+        detector.class_map["2"] = 3          # numeric key wins over "car"
+        self.assertEqual(detector._map_class(2), 3)
+
+    def test_identity_mapping_without_a_class_map(self) -> None:
+        detector = self._detector()
+        detector.class_map = {}
+        self.assertEqual(detector._map_class(4), 4)
+
+    def test_unknown_name_is_dropped_when_a_map_is_given(self) -> None:
+        detector = self._detector()
+        self.assertEqual(detector._map_class(99), -1)
+
+
 if __name__ == "__main__":
     unittest.main()

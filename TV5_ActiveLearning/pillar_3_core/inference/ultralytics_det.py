@@ -406,15 +406,40 @@ class UltralyticsDetector(Detector):
         return out
 
     def _map_class(self, class_id: int) -> int:
-        """Map a model class id to the taxonomy id (identity when unmapped)."""
+        """Map a model class id to the taxonomy id (-1 = outside the taxonomy).
+
+        Two key styles are supported in ``class_map``:
+
+        * by **class name** (``"car": 0``) - the recommended way, because the
+          COCO ids of a checkpoint are not stable across exports;
+        * by **numeric class id** (``"2": 0``) - an escape hatch when the
+          model does not expose readable names.
+
+        A class that is not listed in ``class_map`` is **outside** the
+        taxonomy and must be dropped.  Falling back to the raw class id would
+        be a silent corruption: the COCO ids overlap the taxonomy ids, so
+        ``bicycle`` (COCO 1) would be counted as ``bus`` (taxonomy 1),
+        ``motorcycle`` (COCO 3) as ``traffic sign`` and ``airplane``
+        (COCO 4) as ``traffic light``.
+        """
         names = self.names
         name = names.get(class_id)
-        if name is None:
-            return class_id
+        # numeric keys win over names (explicit override)
         mapped = self.class_map.get(str(class_id))
         if mapped is not None:
-            return mapped
-        return self.class_map.get(name, class_id)
+            return int(mapped)
+        if name is not None:
+            mapped = self.class_map.get(name)
+            if mapped is not None:
+                return int(mapped)
+            mapped = self.class_map.get(name.casefold())
+            if mapped is not None:
+                return int(mapped)
+        if self.class_map:
+            # an explicit map was given: everything else is outside the taxonomy
+            return -1
+        # no map at all: identity mapping (the model already uses the taxonomy)
+        return class_id
 
     def _nms(self, boxes: list[list[float]], classes: list[int], scores: list[float]) -> list[int]:
         """Class-aware NMS over the given boxes (xyxy)."""
