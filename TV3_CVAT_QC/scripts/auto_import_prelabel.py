@@ -25,6 +25,7 @@ LABELS = Path("TV2_Prelabel/configs/cvat_labels.json")
 REMOTE = "team_storage"
 BRANCH = "main"
 FORMAT_NAME = "Ultralytics YOLO Detection 1.0"
+MAX_CVAT_UPLOAD_REQUEST_SIZE = 4 * 1024 * 1024
 KEYRING_SERVICE = "TV3-CVAT-Prelabel-Importer"
 KEYRING_USERNAME = "access-token"
 TASK_NAME_PREFIX = "TV2 prelabel round_0"
@@ -280,6 +281,42 @@ def write_last_hash(value: str) -> None:
     temporary.replace(path)
 
 
+def upload_task_data(client: Any, task: Any, image_files: list[Path]) -> None:
+    try:
+        from cvat_sdk.core.uploading import DataUploader
+    except ImportError as exc:
+        raise ImporterError(
+            "Missing CVAT SDK upload support. Install project requirements first."
+        ) from exc
+
+    upload_url = client.api_map.make_endpoint_url(
+        task.api.create_data_endpoint.path,
+        kwsub={"id": task.id},
+    )
+    response = DataUploader(
+        client,
+        max_request_size=MAX_CVAT_UPLOAD_REQUEST_SIZE,
+    ).upload_files(
+        upload_url,
+        image_files,
+        image_quality=70,
+        sorting_method="predefined",
+    )
+    try:
+        result = json.loads(response.data)
+    except (TypeError, ValueError) as exc:
+        raise ImporterError("CVAT returned an invalid data-upload response.") from exc
+    if not isinstance(result, dict) or not result.get("rq_id"):
+        raise ImporterError("CVAT did not return a request ID for data processing.")
+
+    client.wait_for_completion(
+        result["rq_id"],
+        status_check_period=client.config.status_check_period,
+        log_prefix=f"Task {task.id} creation",
+    )
+    task.fetch()
+
+
 def upload_to_cvat(
     package_path: Path,
     labels: list[dict[str, Any]],
@@ -337,13 +374,9 @@ def upload_to_cvat(
                         f"does not match the dataset {class_names!r}."
                     )
 
-            task = client.tasks.create_from_data(
-                spec=spec,
-                resources=image_files,
-                data_params={"image_quality": 70, "sorting_method": "predefined"},
-                annotation_path=str(package_path),
-                annotation_format=FORMAT_NAME,
-            )
+            task = client.tasks.create(spec=spec)
+            upload_task_data(client, task, image_files)
+            task.import_annotations(FORMAT_NAME, package_path)
     logger.info("Imported DVC package %s as CVAT task #%s.", dvc_hash[:8], task.id)
     return int(task.id)
 

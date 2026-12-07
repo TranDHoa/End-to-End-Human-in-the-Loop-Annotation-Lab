@@ -146,7 +146,7 @@ Import ảnh và pre-label vào CVAT, kiểm tra nhãn sai lớp, thiếu/thừa
 `TV3_CVAT_QC/scripts/auto_import_prelabel.py` theo dõi `origin/main`. Khi pointer
 `artifacts/prelabel/round_0.dvc` đổi sau khi PR của TV2 được merge, tool chạy
 `dvc pull`, kiểm tra gói YOLO và tạo một CVAT task mới kèm ảnh và pre-label trên CVAT
-local.
+local. Ảnh được chia thành các lô nhỏ khi gửi để hạn chế timeout ở CVAT local.
 Mặc định task được tạo độc lập; nếu đã có Project phù hợp, đặt `CVAT_PROJECT_ID`
 trong môi trường Windows để tạo task bên trong Project đó. Địa chỉ mặc định là
 `http://localhost:8080`; tool từ chối mọi CVAT_URL không trỏ tới loopback nên không

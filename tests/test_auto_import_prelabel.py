@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "TV3_CVAT_QC" / "scripts"))
@@ -15,6 +15,7 @@ from auto_import_prelabel import (  # noqa: E402
     ImporterError,
     cvat_host,
     parse_dvc_hash,
+    upload_task_data,
     validate_dataset_package,
 )
 
@@ -55,6 +56,52 @@ class AutoImportPrelabelTest(unittest.TestCase):
                 archive.writestr("train.txt", "../car.jpg\n")
             with self.assertRaises(ImporterError):
                 validate_dataset_package(package, labels)
+
+    def test_upload_task_data_uses_small_batches_and_waits_for_processing(self) -> None:
+        client = Mock()
+        client.config.status_check_period = 5
+        client.api_map.make_endpoint_url.return_value = "http://localhost:8080/api/tasks/42/data/"
+        task = Mock()
+        task.id = 42
+        task.api.create_data_endpoint.path = "/api/tasks/{id}/data"
+        image_files = [Path("one.jpg"), Path("two.jpg")]
+        uploader = Mock()
+        uploader.upload_files.return_value.data = b'{"rq_id":"rq-42"}'
+
+        with patch(
+            "cvat_sdk.core.uploading.DataUploader", return_value=uploader
+        ) as uploader_type:
+            upload_task_data(client, task, image_files)
+
+        uploader_type.assert_called_once_with(
+            client, max_request_size=4 * 1024 * 1024
+        )
+        uploader.upload_files.assert_called_once_with(
+            "http://localhost:8080/api/tasks/42/data/",
+            image_files,
+            image_quality=70,
+            sorting_method="predefined",
+        )
+        client.wait_for_completion.assert_called_once_with(
+            "rq-42",
+            status_check_period=5,
+            log_prefix="Task 42 creation",
+        )
+        task.fetch.assert_called_once_with()
+
+    def test_upload_task_data_requires_cvat_request_id(self) -> None:
+        client = Mock()
+        task = Mock()
+        task.id = 42
+        task.api.create_data_endpoint.path = "/api/tasks/{id}/data"
+        uploader = Mock()
+        uploader.upload_files.return_value.data = b"{}"
+
+        with patch("cvat_sdk.core.uploading.DataUploader", return_value=uploader):
+            with self.assertRaises(ImporterError):
+                upload_task_data(client, task, [Path("one.jpg")])
+
+        client.wait_for_completion.assert_not_called()
 
 
 if __name__ == "__main__":
