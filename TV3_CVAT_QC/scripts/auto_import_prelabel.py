@@ -642,6 +642,25 @@ def image_size_reader(image_files: list[Path]) -> Callable[[str], tuple[int, int
     return size
 
 
+def rotation_off(shape: Any) -> float:
+    """Degrees a box is turned away from upright (0..180)."""
+    angle = float(getattr(shape, "rotation", 0) or 0) % 360
+    return min(angle, 360 - angle)
+
+
+def rotated_boxes(shapes: list[Any]) -> list[Any]:
+    """Rectangles someone turned with CVAT's rotation handle. The YOLO detection export drops
+    them without a word (found in the 10-image trial), so they must be fixed before export."""
+    return [s for s in shapes if enum_value(s.type) == "rectangle" and rotation_off(s) > 1e-6]
+
+
+def rotated_box_issue(shape: Any) -> dict[str, Any]:
+    return {"frame": int(shape.frame), "position": [float(p) for p in list(shape.points)[:4]],
+            "message": f"{AUTO_QC_PREFIX} high] rotated_box: this box is rotated {rotation_off(shape):.1f} deg; "
+                       "the YOLO export drops rotated boxes. Set its rotation back to 0 (or redraw it), "
+                       "then finish the job again"}
+
+
 def create_issue(client: Any, job_id: int, issue: dict[str, Any]) -> None:
     from cvat_sdk.api_client import models
 
@@ -772,6 +791,10 @@ def reconcile_jobs(client: Any, round_state: dict[str, Any], logger: logging.Log
     QC accepts    (validation + completed)        -> acceptance
     unassigned job                                -> its planned person for the current stage
     Manual reassignments in CVAT are otherwise left alone.
+
+    Machine check at both hand-offs (review done, QC accepts): a job with rotated boxes goes
+    straight back to its reviewer with one CVAT issue per box (counted in returned_by_machine),
+    because the YOLO export would silently drop those boxes.
     """
     plans = round_state.get("jobs") or {}
     if not round_state.get("task_id") or not plans:
@@ -789,7 +812,16 @@ def reconcile_jobs(client: Any, round_state: dict[str, Any], logger: logging.Log
         reviewer, checker = plan["reviewer"], plan["qc"]
         assignee = job.assignee.username if job.assignee is not None else None
         stage, status = enum_value(job.stage), enum_value(job.state)
-        if stage == "annotation" and status == "completed":
+        handing_off = (stage, status) in (("annotation", "completed"), ("validation", "completed"))
+        rotated = rotated_boxes(job.get_annotations().shapes) if handing_off else []
+        if rotated:
+            for shape in rotated:
+                create_issue(client, job.id, rotated_box_issue(shape))
+            assign_job(job, ids[reviewer], stage="annotation", state="rejected")
+            plan["returned_by_machine"] = int(plan.get("returned_by_machine", 0)) + 1
+            changed = True
+            logger.info("Job #%s has %s rotated box(es) -> back to reviewer %s.", job.id, len(rotated), reviewer)
+        elif stage == "annotation" and status == "completed":
             assign_job(job, ids[checker], stage="validation", state="new")
             logger.info("Job #%s reviewed by %s -> QC by %s.", job.id, reviewer, checker)
         elif (stage == "validation" and status == "rejected") or (
@@ -829,7 +861,8 @@ def collect_status(client: Any, state: dict[str, Any]) -> tuple[list[dict[str, A
                 "flagged_images": plan.get("flagged_images", ""),
                 "auto_qc_issues": plan.get("auto_qc_issues", ""),
                 "high_candidates": (plan.get("candidates") or {}).get("high", ""),
-                "returned_by_qc": plan.get("returned_by_qc", 0), "accepted": accepted,
+                "returned_by_qc": plan.get("returned_by_qc", 0),
+                "returned_by_machine": plan.get("returned_by_machine", 0), "accepted": accepted,
             })
             for role, working_stage in (("reviewer", "annotation"), ("qc", "validation")):
                 person = plan.get(role)
@@ -1118,10 +1151,22 @@ def export_round(
 
     with make_client(cvat_host(), access_token=get_access_token()) as client:
         task = client.tasks.retrieve(round_state["task_id"])
-        pending = round_is_accepted(task.get_jobs())
+        jobs = task.get_jobs()
+        pending = round_is_accepted(jobs)
         if pending:
             stage.rmdir()
             raise ImporterError(f"Round {round_number} is not fully accepted; jobs still open: {pending}")
+        rotated = rotated_boxes(task.get_annotations().shapes)
+        if rotated:  # the export would drop them silently
+            stage.rmdir()
+            frames = task.get_meta().frames  # task frame order is the priority order, not the package's
+            where = sorted({(PurePosixPath(frames[int(s.frame)].name).name,
+                             next((j.id for j in jobs if j.start_frame <= s.frame <= j.stop_frame), None))
+                            for s in rotated})
+            raise ImporterError(
+                f"Round {round_number} has {len(rotated)} rotated box(es), which the YOLO export would drop: "
+                + ", ".join(f"{name} (job #{job})" for name, job in where[:10])
+                + ". Set their rotation back to 0 in CVAT, then export again")
         server_version = str(client.get_server_version())
         expected_boxes = count_task_boxes(task)
         job_rows, person_rows = collect_status(client, {"rounds": {str(round_number): round_state}})

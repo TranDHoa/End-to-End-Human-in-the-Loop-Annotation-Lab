@@ -183,6 +183,17 @@ class ExportRoundTest(unittest.TestCase):
         self.assertFalse((self.root / "artifacts" / "qc").exists() and any((self.root / "artifacts" / "qc").iterdir()))
         self.task.export_dataset.assert_not_called()
 
+    def test_rotated_boxes_block_the_export_and_are_named(self) -> None:
+        """CVAT's YOLO export drops rotated boxes without a word (seen in the 10-image trial)."""
+        self.task.get_annotations.return_value = SimpleNamespace(tracks=[], shapes=[
+            SimpleNamespace(type=Enum("rectangle"), rotation=0.0, frame=0),
+            SimpleNamespace(type=Enum("rectangle"), rotation=358.4, frame=1)])
+        self.task.get_meta.return_value = SimpleNamespace(frames=[SimpleNamespace(name="b.jpg"),
+                                                                  SimpleNamespace(name="a.jpg")])
+        with self.assertRaisesRegex(A.ImporterError, r"1 rotated box.*a\.jpg \(job #1\)"):
+            self.export()
+        self.task.export_dataset.assert_not_called()
+
     def test_stale_task_is_not_exported(self) -> None:
         (self.root / "artifacts" / "prelabel" / "round_0.dvc").write_text(
             f"outs:\n- md5: {'b' * 32}.dir\n  path: round_0\n", encoding="utf-8")

@@ -29,10 +29,16 @@ class Enum:  # mimics cvat_sdk enums: not equal to plain strings, value in .valu
         self.value = value
 
 
-def fake_job(job_id: int, start: int, stop: int, stage: str, state: str, assignee: str | None) -> SimpleNamespace:
+def box(rotation: float = 0.0, frame: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(type=Enum("rectangle"), rotation=rotation, frame=frame, points=[1.0, 2.0, 30.0, 40.0])
+
+
+def fake_job(job_id: int, start: int, stop: int, stage: str, state: str, assignee: str | None,
+             shapes: list | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         id=job_id, start_frame=start, stop_frame=stop, stage=Enum(stage), state=Enum(state),
         assignee=SimpleNamespace(username=assignee) if assignee else None,
+        get_annotations=lambda: SimpleNamespace(shapes=shapes or [box()]),
     )
 
 
@@ -191,6 +197,24 @@ class RoutingAndStatusTest(unittest.TestCase):
             A.reconcile_jobs(self.client, self.round_state, LOGGER)
         self.assertEqual(assign.call_args.args[1], 2)
         self.assertEqual(self.round_state["jobs"]["2"]["returned_by_qc"], 1)
+
+    def test_rotated_boxes_send_the_job_back_to_the_reviewer_with_issues(self) -> None:
+        self.assertEqual([A.rotation_off(box(r)) for r in (0, 360, 358.4, 8.9)], [0, 0, 1.6000000000000227, 8.9])
+        for stage in ("annotation", "validation"):  # review done, or QC accepting
+            with self.subTest(stage=stage):
+                self.round_state["jobs"]["1"]["returned_by_machine"] = 0
+                self.client.tasks.retrieve.return_value.get_jobs.return_value = [
+                    fake_job(1, 0, 49, stage, "completed", "an" if stage == "annotation" else "lead",
+                             shapes=[box(), box(358.4, frame=3), box(8.9, frame=7)])]
+                with patch.object(A, "assign_job") as assign, patch.object(A, "create_issue") as issue:
+                    self.assertTrue(A.reconcile_jobs(self.client, self.round_state, LOGGER))
+                self.assertEqual((assign.call_args.args[1], assign.call_args.kwargs),
+                                 (1, {"stage": "annotation", "state": "rejected"}))  # an, not QC
+                self.assertEqual([c.args[2]["frame"] for c in issue.call_args_list], [3, 7])
+                self.assertIn("rotated_box", issue.call_args.args[2]["message"])
+                self.assertTrue(issue.call_args.args[2]["message"].startswith(A.AUTO_QC_PREFIX))
+                self.assertEqual(self.round_state["jobs"]["1"]["returned_by_machine"], 1)
+                self.assertEqual(self.round_state["jobs"]["1"]["returned_by_qc"], 0)
 
     def test_status_counts_per_job_and_person(self) -> None:
         job_rows, people = A.collect_status(self.client, {"rounds": {"0": self.round_state}})
