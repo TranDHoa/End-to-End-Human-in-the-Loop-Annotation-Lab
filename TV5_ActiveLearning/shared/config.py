@@ -181,6 +181,64 @@ class ScoringSpec:
 
 
 @dataclass
+class RuntimeSpec:
+    """Execution settings of the scoring stage (Pillar 3).
+
+    ``workers``
+        Number of worker **processes** used to score the pool with the
+        primary detector. The scoring of one image is independent from the
+        others (the rank normalisation happens afterwards on the complete set
+        of signals), so the pool is embarrassingly parallel. ``0`` means
+        "auto": one worker per physical core, capped at 4.
+
+    ``secondary_workers``
+        Number of worker processes used for the **secondary** detector. It
+        defaults to 1, and that is deliberate: the ONNX Runtime session of
+        the secondary model opens its own thread pool in every process, so
+        several processes fight for the same cores and the aggregate
+        throughput *drops* (measured on the BDD100K pool: 1,82 img/s in one
+        process, 1,31 img/s in four).
+
+    ``chunk_size``
+        Number of images handed to a worker at once. It bounds the memory of
+        a worker: the boxes of a chunk are dropped as soon as the raw signals
+        are computed. The default (64) is deliberately small: a chunk of 250
+        images keeps ~250 predictions alive at once, which was one of the
+        causes of the memory pressure during a full-pool round.
+
+    ``strategy``
+        ``parallel``  - every image is scored by both models (primary and
+        secondary) in the same worker. The disagreement signal T2 is
+        therefore available for the whole pool.
+        ``two_tier``  - the primary model scores the whole pool, then only the
+        ``tier2_top_m`` best images are scored again with the secondary model
+        to compute T2. This is much faster (the secondary model is the slow
+        one) but T2 is only defined for the top of the ranking.
+
+    ``tier2_top_m``
+        Size of the short list handed to the secondary model in the
+        ``two_tier`` strategy.
+    """
+
+    workers: int = 0
+    secondary_workers: int = 1
+    chunk_size: int = 64
+    strategy: str = "parallel"
+    tier2_top_m: int = 20000
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any] | None) -> "RuntimeSpec":
+        data = dict(payload or {})
+        return cls(
+            workers=int(data.get("workers", 0)),
+            secondary_workers=int(data.get("secondary_workers", 1)),
+            chunk_size=int(data.get("chunk_size", 64)),
+            strategy=str(data.get("strategy", "parallel")),
+            tier2_top_m=int(data.get("tier2_top_m", 20000)),
+        )
+
+
+@dataclass
 class GuardrailSpec:
     min_predictions: int = 1
     no_signal_conf: float = 0.05
@@ -269,6 +327,7 @@ class ALConfig:
     diversity: DiversitySpec
     output_dir: str
     work_dir: str
+    runtime: RuntimeSpec = field(default_factory=RuntimeSpec)
     score_def_version: str = "al-score-v1.0"
     limit_images: int | None = None
     mode: str = "full"
@@ -394,6 +453,7 @@ def load_al_config(
         diversity=diversity,
         output_dir=str(resolve(overrides.get("output_dir") or data.get("output", {}).get("dir") or round_output_dir(int(overrides.get("round") if overrides.get("round") is not None else data.get("round", 1))))),
         work_dir=str(resolve(overrides.get("work_dir") or data.get("work_dir"))) if (overrides.get("work_dir") or data.get("work_dir")) else "",
+        runtime=RuntimeSpec.from_dict({**(data.get("runtime") or {}), **(overrides.get("runtime") or {})}),
         limit_images=int(overrides["limit_images"]) if overrides.get("limit_images") else None,
         mode=str(overrides.get("mode") or data.get("mode", "full")),
         raw=data,
@@ -411,6 +471,14 @@ def load_al_config(
     if cfg.scoring.weights.disagreement > 0 and cfg.secondary is None:
         # Not fatal: the signal is skipped and reported, never faked.
         pass
+    if cfg.runtime.strategy not in ("parallel", "two_tier"):
+        raise ConfigError(f"unknown runtime.strategy: {cfg.runtime.strategy}")
+    if cfg.runtime.chunk_size < 1:
+        raise ConfigError("runtime.chunk_size must be >= 1")
+    if cfg.runtime.workers < 0:
+        raise ConfigError("runtime.workers must be >= 0 (0 = auto)")
+    if cfg.runtime.secondary_workers < 0:
+        raise ConfigError("runtime.secondary_workers must be >= 0 (0 = auto)")
     return cfg
 
 

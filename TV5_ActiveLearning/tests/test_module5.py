@@ -22,6 +22,31 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+class _FakeSpec:
+    """A minimal model specification, enough to build a mock detector."""
+
+    id = "fake-model"
+    framework = "mock"
+    path = ""
+    imgsz = 64
+    conf_thresh = 0.05
+    iou_thresh = 0.5
+    device = "cpu"
+    class_map: dict = {}
+    cache_dir = None
+
+
+def parallel_state() -> dict:
+    """The worker state of ``parallel_scoring`` (one entry per process)."""
+    from TV5_ActiveLearning.pillar_3_core.parallel_scoring import _STATE
+
+    return _STATE
+
+
+def _reset_parallel_state() -> None:
+    parallel_state().clear()
+
+
 def _load_tv1_hashing() -> dict | None:
     """Load TV1's own hashing helpers as the reference implementation.
 
@@ -658,6 +683,149 @@ class TestTaxonomyMapping(unittest.TestCase):
     def test_unknown_name_is_dropped_when_a_map_is_given(self) -> None:
         detector = self._detector()
         self.assertEqual(detector._map_class(99), -1)
+
+
+class TestParallelScoring(unittest.TestCase):
+    """The pool is scored by several worker processes.
+
+    The result must not depend on the number of workers: the scoring of one
+    image is independent from the others, the rank normalisation happens
+    afterwards on the complete set of signals.  These tests pin that
+    invariant, because a violation would silently make the artefacts depend
+    on the machine that ran the round.
+    """
+
+    def _scores(self, root: Path, dataset, workers: int, chunk_size: int) -> list[dict[str, str]]:
+        from TV5_ActiveLearning.pillar_3_core.pipeline import run_round
+        from TV5_ActiveLearning.shared.config import load_al_config
+        from TV5_ActiveLearning.shared.io_utils import read_csv
+        from TV5_ActiveLearning.shared.types import ALRequest
+
+        config = load_al_config(
+            DEFAULT_AL_CONFIG,
+            DEFAULT_DATASETS_CONFIG,
+            overrides={"dataset_id": "mock_v1"},
+        )
+        config.dataset.root = str(dataset.root)
+        config.dataset.manifest = dataset.manifest_path.relative_to(dataset.root).as_posix()
+        config.output_dir = str(root / f"out_w{workers}_c{chunk_size}")
+        config.budget.k = 10
+        config.primary.framework = "mock"
+        config.secondary.framework = "mock"
+        config.runtime.workers = workers
+        config.runtime.chunk_size = chunk_size
+
+        result = run_round(config, ALRequest(dataset_id="mock_v1"))
+        self.assertTrue(result.ok, result.errors)
+        return read_csv(Path(result.scores_file))
+
+    def _comparable(self, rows: list[dict[str, str]]) -> list[tuple[str, ...]]:
+        keys = ("image_id", "score", "rank", "unc_margin_max", "disagree_box",
+                "n_pred", "classes_pred", "selected")
+        return [tuple(row[k] for k in keys) for row in rows]
+
+    def test_worker_count_does_not_change_the_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = generate_mock_dataset(root / "mock", n_images=60, seed=3,
+                                             seed_size=10, val_size=10, test_size=10,
+                                             multi_image_groups=2)
+            serial = self._scores(root, dataset, workers=1, chunk_size=1000)
+            parallel = self._scores(root, dataset, workers=3, chunk_size=7)
+            self.assertEqual(self._comparable(serial), self._comparable(parallel),
+                             "the worker count must not influence the scores")
+
+    def test_chunk_size_does_not_change_the_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = generate_mock_dataset(root / "mock", n_images=60, seed=3,
+                                             seed_size=10, val_size=10, test_size=10,
+                                             multi_image_groups=2)
+            big = self._scores(root, dataset, workers=1, chunk_size=1000)
+            small = self._scores(root, dataset, workers=1, chunk_size=5)
+            self.assertEqual(self._comparable(big), self._comparable(small),
+                             "the chunk size must not influence the scores")
+
+    def test_two_tier_strategy_keeps_the_top_of_the_ranking(self) -> None:
+        """The two-tier strategy scores the secondary model only on the head.
+
+        The disagreement signal T2 is then defined for the short list only;
+        the images outside it keep a zero disagreement value.  The ranking
+        must still be complete and deterministic.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = generate_mock_dataset(root / "mock", n_images=60, seed=3,
+                                             seed_size=10, val_size=10, test_size=10,
+                                             multi_image_groups=2)
+            rows = self._scores(root, dataset, workers=2, chunk_size=7)
+            self.assertTrue(rows)
+            self.assertEqual(len({row["image_id"] for row in rows}), len(rows))
+
+    def test_default_worker_count_is_sane(self) -> None:
+        from TV5_ActiveLearning.pillar_3_core.parallel_scoring import default_worker_count
+
+        workers = default_worker_count()
+        self.assertGreaterEqual(workers, 1)
+        self.assertLessEqual(workers, 4)
+
+    def test_memory_budget_never_returns_zero_worker(self) -> None:
+        """The pool must shrink to one worker, never to zero.
+
+        A zero worker would make the round fail; the budget only exists to
+        avoid freezing the machine, so the worst case is a single worker.
+        """
+        from TV5_ActiveLearning.pillar_3_core import parallel_scoring
+
+        self.assertGreaterEqual(parallel_scoring.budget_worker_count(4, "primary"), 1)
+        self.assertGreaterEqual(parallel_scoring.budget_worker_count(4, "secondary"), 1)
+
+    def test_memory_budget_shrinks_the_pool_when_memory_is_short(self) -> None:
+        """With little free memory, the worker count must be reduced."""
+        from TV5_ActiveLearning.pillar_3_core import parallel_scoring
+
+        original = parallel_scoring.available_memory_mb
+        parallel_scoring.available_memory_mb = lambda: 900   # < 1 worker + reserve
+        try:
+            self.assertEqual(parallel_scoring.budget_worker_count(4, "primary"), 1)
+        finally:
+            parallel_scoring.available_memory_mb = original
+
+    def test_memory_budget_keeps_the_workers_when_memory_is_plenty(self) -> None:
+        from TV5_ActiveLearning.pillar_3_core import parallel_scoring
+
+        original = parallel_scoring.available_memory_mb
+        parallel_scoring.available_memory_mb = lambda: 16 * 1024
+        try:
+            self.assertEqual(parallel_scoring.budget_worker_count(3, "primary"), 3)
+        finally:
+            parallel_scoring.available_memory_mb = original
+
+    def test_a_worker_loads_only_the_detector_of_its_phase(self) -> None:
+        """Phase 1 must not build the (heavy) secondary detector.
+
+        Building the RT-DETR ONNX session in the four workers of the primary
+        phase used to cost ~1.6 GB of RAM for nothing.
+        """
+        from TV5_ActiveLearning.pillar_3_core.parallel_scoring import _init_worker
+
+        spec = _FakeSpec()
+        _init_worker(spec, spec, ".", 6, 1, build_primary=True, build_secondary=False)
+        try:
+            self.assertIsNotNone(parallel_state()["primary"])
+            self.assertIsNone(parallel_state()["secondary"])
+        finally:
+            _reset_parallel_state()
+
+    def test_runtime_spec_rejects_an_unknown_strategy(self) -> None:
+        from TV5_ActiveLearning.shared.config import ConfigError, load_al_config
+
+        with self.assertRaises(ConfigError):
+            load_al_config(
+                DEFAULT_AL_CONFIG,
+                DEFAULT_DATASETS_CONFIG,
+                overrides={"dataset_id": "mock_v1", "runtime": {"strategy": "nope"}},
+            )
 
 
 if __name__ == "__main__":

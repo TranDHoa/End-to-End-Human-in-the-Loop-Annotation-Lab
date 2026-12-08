@@ -81,6 +81,7 @@ def run(request: ALRequest) -> RunResult:
                 "limit_images": request.limit_images,
                 "work_dir": request.work_dir,
                 "weights_override": request.weights_override,
+                "runtime": request.runtime,
             },
         )
     except (ConfigError, OSError) as exc:
@@ -166,12 +167,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=["full", "mock", "score_only", "select_only"], default=None)
     parser.add_argument("--limit-images", dest="limit_images", type=int)
     parser.add_argument("--work-dir", dest="work_dir")
+    parser.add_argument("--workers", type=int,
+                        help="number of worker processes used to score the pool "
+                             "(0 = auto: one per physical core, max 4)")
+    parser.add_argument("--strategy", choices=["parallel", "two_tier"],
+                        help="scoring strategy: both models on the whole pool, "
+                             "or the secondary model only on the head of the ranking")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     args = parser.parse_args()
 
     payload: dict[str, Any] = {}
     if args.payload:
         payload = read_json(args.payload)
+    if args.workers is not None or args.strategy is not None:
+        runtime = dict(payload.get("runtime") or {})
+        if args.workers is not None:
+            runtime["workers"] = args.workers
+        if args.strategy is not None:
+            runtime["strategy"] = args.strategy
+        payload["runtime"] = runtime
     cli = {
         "config_path": str(args.config),
         "dataset_config_path": str(args.dataset_config),

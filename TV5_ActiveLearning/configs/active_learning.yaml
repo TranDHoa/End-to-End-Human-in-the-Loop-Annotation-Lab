@@ -86,5 +86,28 @@ output:
   write_rankings: true
   write_raw_cache: true
 
+# Execution settings of the scoring stage.
+#
+# The scoring of one image is independent from the others (the rank
+# normalisation happens afterwards on the complete set of signals), so the
+# pool is split into chunks that are scored by several worker PROCESSES.
+# The result does not depend on the worker count: the artefacts are
+# byte-for-byte identical.
+runtime:
+  workers: 0           # 0 = auto (one per physical core, capped at 4)
+  # The secondary model (RT-DETR-l, ONNX) does NOT scale with the number of
+  # processes: its ONNX Runtime session opens its own thread pool in every
+  # process, so the processes fight for the same cores and the aggregate
+  # throughput drops (measured: 1,82 img/s in 1 process, 1,31 img/s in 4).
+  # It therefore runs in a single process, while the primary model runs in
+  # `workers` processes.
+  secondary_workers: 1
+  chunk_size: 64       # images per chunk; bounds the memory of a worker
+  # parallel : both models score the whole pool (T2 defined everywhere)
+  # two_tier : the primary model scores the pool, the secondary model only
+  #            the head of the ranking (T2 defined for tier2_top_m images)
+  strategy: parallel
+  tier2_top_m: 20000
+
 # Scratch space (mock datasets, caches). NOT committed.
 work_dir: TV5_ActiveLearning_TMP/work

@@ -1,7 +1,7 @@
 # TV5 — Module 5: Đặc tả OUTPUT
 
-> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-07** (sau vòng thử nghiệm
-> BDD100K 3.000 ảnh). Xem [`TV5-SPEC-flow.md`](TV5-SPEC-flow.md) §0.1.
+> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-08** (sau vòng thực nghiệm
+> BDD100K 3.000 ảnh và bản sửa bộ nhớ cho chấm điểm đa tiến trình).
 
 Tài liệu này đặc tả **mọi thứ Module 5 xuất ra**, ở ba cấp:
 
@@ -299,6 +299,8 @@ Mẫu mục 3:
               "rare_classes": ["bus", "truck", "pedestrian"], "hard_contexts": [...],
               "small_area_px": 32},
   "runtime_sec": 4213.7,
+  "runtime": {"strategy": "parallel", "workers": 4, "secondary_workers": 1,
+              "chunk_size": 64, "tier2_top_m": null},
   "dataset_info": {"adapter": "manifest_csv", "base_total": 79860, "rounds": 1, "audit_status": "PASS"},
   "selection_stats": {…},
   "flags": {"0000abc-…jpg": "needs_senior_review"},

@@ -25,16 +25,18 @@ from ..shared.config import ALConfig, taxonomy_from
 from ..shared.types import ALRequest, ImagePrediction, RunResult, SampleMeta
 from .artifacts import build_score_rows, write_meta, write_rankings, write_scores, write_selection
 from .inference import build_detector
+from .parallel_scoring import default_worker_count
 from .reporting import build_report
 from .scoring.selectors import check_quotas, select_batch
 from .scoring.signals import aggregate_scores, compute_signals, normalise_ranks
 
 SIGNAL_KEYS = ["uncertainty", "disagreement", "small_object", "rare_class", "context", "diversity"]
 
-# Number of pool images scored per chunk. The chunk bounds the peak memory of
-# a round: the boxes of a chunk are dropped as soon as the raw signals are
-# computed, so the RAM usage does not grow with the size of the pool.
-CHUNK_SIZE = 1000
+# Default number of pool images scored per chunk. The chunk bounds the peak
+# memory of a worker: the boxes of a chunk are dropped as soon as the raw
+# signals are computed, so the RAM usage does not grow with the size of the
+# pool. Overridable with ``runtime.chunk_size``.
+CHUNK_SIZE = 250
 
 
 def _run_inference(detector, samples: list[SampleMeta], *, label: str) -> dict[str, ImagePrediction]:
@@ -79,78 +81,159 @@ def _run_inference(detector, samples: list[SampleMeta], *, label: str) -> dict[s
 
 def _stream_round(config: ALConfig, samples: list[SampleMeta], taxonomy: list[str],
                   metas: dict[str, SampleMeta]) -> tuple[dict[str, ScoreSignals], str, list[str]]:
-    """Score the pool chunk by chunk so that the memory stays bounded.
+    """Score the pool with worker processes, in chunks, to bound the memory.
 
     A full pool holds 74.860 images. Keeping every box of every image in RAM
     (two detectors, ~10 boxes each, 6 probabilities per box) needs several
-    gigabytes. Instead the pool is processed in chunks of ``CHUNK`` images:
-    both detectors run on the chunk, the raw signals are computed, and the
-    boxes are dropped. Only the (small) signal records survive.
+    gigabytes. Instead the pool is processed in chunks of
+    ``runtime.chunk_size`` images: the detectors run on the chunk, the raw
+    signals are computed, and the boxes are dropped. Only the (small) signal
+    records survive.
 
     The chunk boundaries do not influence the result: the normalisation is
     applied afterwards on the complete set of signals, and the diversity
     signal is computed against the global stratum distribution of the pool.
+    The same holds for the number of workers - the artefacts are identical
+    whatever the worker count.
+
+    Two strategies are available (``runtime.strategy``):
+
+    ``parallel`` (default)
+        Every image is scored by both models, so the disagreement signal T2
+        is defined for the whole pool.
+
+    ``two_tier``
+        The primary model scores the whole pool; only the
+        ``runtime.tier2_top_m`` best images are scored again with the
+        secondary model, so T2 is defined for the head of the ranking only.
+        The secondary model is by far the slower one (RT-DETR-l is ~6x slower
+        than YOLO26n on CPU), so this is the recommended strategy for a full
+        production pool.
     """
     from collections import Counter
 
-    from .scoring.signals import compute_signals as _compute_signals
+    from .parallel_scoring import default_worker_count, score_pool
 
     if config.primary is None:
         raise ValueError("no primary model configured; cannot score the pool")
 
     stratum_counts = Counter(meta.context_key for meta in metas.values())
 
-    primary = build_detector(config.primary, root=Path(config.dataset.root), n_classes=len(taxonomy))
-    primary.info()
-    secondary = None
+    # The secondary model is optional: if it cannot be loaded, the round
+    # continues without the disagreement signal (reported as a warning).
+    secondary_spec = None
     secondary_id = ""
     if config.secondary is not None and config.secondary.enabled:
-        try:
-            secondary = build_detector(config.secondary, root=Path(config.dataset.root),
-                                       n_classes=len(taxonomy))
-            secondary_id = secondary.id
-        except (FileNotFoundError, RuntimeError) as exc:
-            warnings = [f"secondary model unavailable ({exc}); the disagreement signal is disabled"]
-            config.scoring.weights.disagreement = 0.0
+        secondary_spec = config.secondary
+        secondary_id = config.secondary.id
     elif config.scoring.weights.disagreement > 0:
         config.scoring.weights.disagreement = 0.0
 
-    chunk_size = CHUNK_SIZE
-    signals: dict[str, ScoreSignals] = {}
-    started = time.time()
-    total = len(samples)
-    for position in range(0, total, chunk_size):
-        chunk = samples[position:position + chunk_size]
-        primary_preds = primary.predict_batch([s.image_path for s in chunk]) \
-            if hasattr(primary, "predict_batch") else \
-            [primary.predict(s.image_path) for s in chunk]
-        primary_map = {s.image_id: p for s, p in zip(chunk, primary_preds)}
-        secondary_map: dict[str, ImagePrediction] = {}
-        if secondary is not None:
-            secondary_preds = secondary.predict_batch([s.image_path for s in chunk]) \
-                if hasattr(secondary, "predict_batch") else \
-                [secondary.predict(s.image_path) for s in chunk]
-            secondary_map = {s.image_id: p for s, p in zip(chunk, secondary_preds)}
+    strategy = config.runtime.strategy
+    two_tier = strategy == "two_tier" and secondary_spec is not None
 
-        chunk_metas = {s.image_id: metas[s.image_id] for s in chunk}
-        signals.update(_compute_signals(
-            primary_map, chunk_metas, taxonomy,
-            box_measure_name=config.scoring.box_measure,
-            aggregation=config.scoring.aggregation,
-            small_area_px=config.scoring.small_area_px or config.dataset.small_area_px,
-            rare_classes=config.scoring.rare_classes,
-            rare_weights=_rare_weights(config, taxonomy),
-            hard_contexts=config.scoring.hard_contexts,
-            context_weights=_context_weights(config),
-            secondary=secondary_map or None,
-            stratum_counts=stratum_counts,
-        ))
-        done = min(position + chunk_size, total)
-        elapsed = time.time() - started
-        print(f"[TV5] scoring: {done}/{total} images "
-              f"({done / elapsed if elapsed else 0:.0f} img/s)", flush=True)
+    params = {
+        "taxonomy": taxonomy,
+        "box_measure": config.scoring.box_measure,
+        "aggregation": config.scoring.aggregation,
+        "small_area_px": config.scoring.small_area_px or config.dataset.small_area_px,
+        "rare_classes": config.scoring.rare_classes,
+        "rare_weights": _rare_weights(config, taxonomy),
+        "hard_contexts": config.scoring.hard_contexts,
+        "context_weights": _context_weights(config),
+        "stratum_counts": stratum_counts,
+        "use_primary": True,
+        "use_secondary": not two_tier,
+    }
 
-    return signals, secondary_id, []
+    workers = config.runtime.workers or default_worker_count()
+    chunk_size = config.runtime.chunk_size
+
+    signals, warnings = score_pool(
+        samples,
+        primary_spec=config.primary,
+        secondary_spec=secondary_spec if not two_tier else None,
+        dataset_root=config.dataset.root,
+        taxonomy=taxonomy,
+        n_classes=len(taxonomy),
+        params=params,
+        workers=workers,
+        chunk_size=chunk_size,
+        secondary_workers=config.runtime.secondary_workers,
+    )
+
+    if two_tier:
+        signals, tier_warnings = _score_tier2(
+            config, samples, signals, taxonomy, metas, params, workers, chunk_size,
+        )
+        warnings.extend(tier_warnings)
+
+    return signals, secondary_id, warnings
+
+
+def _score_tier2(
+    config: ALConfig,
+    samples: list[SampleMeta],
+    signals: dict[str, ScoreSignals],
+    taxonomy: list[str],
+    metas: dict[str, SampleMeta],
+    params: dict[str, Any],
+    workers: int,
+    chunk_size: int,
+) -> tuple[dict[str, ScoreSignals], list[str]]:
+    """Score the head of the ranking again with the secondary model (T2).
+
+    The primary model has already produced the primary signals; the short
+    list is scored again by the secondary model, and the disagreement signal
+    is recomputed from the two predictions.
+    """
+    from .parallel_scoring import score_pool
+    from .scoring.signals import aggregate_scores, normalise_ranks
+
+    warnings: list[str] = []
+    if not signals:
+        return signals, warnings
+
+    active = {k: v for k, v in config.scoring.weights.as_dict().items() if v != 0}
+    normalise_ranks(signals, active.keys())
+    provisional = aggregate_scores(signals, active)
+
+    top_m = max(1, int(config.runtime.tier2_top_m))
+    ranked = sorted(signals.values(), key=lambda s: (-provisional.get(s.image_id, 0.0), s.image_id))
+    short_list = [s for s in ranked[:top_m]]
+    short_ids = {s.image_id for s in short_list}
+    subset = [s for s in samples if s.image_id in short_ids]
+
+    print(f"[TV5] tier-2: scoring {len(subset)} images with the secondary model", flush=True)
+
+    tier_params = dict(params)
+    tier_params["use_primary"] = True
+    tier_params["use_secondary"] = True
+
+    tier_signals, tier_warnings = score_pool(
+        subset,
+        primary_spec=config.primary,
+        secondary_spec=config.secondary,
+        dataset_root=config.dataset.root,
+        taxonomy=taxonomy,
+        n_classes=len(taxonomy),
+        params=tier_params,
+        workers=workers,
+        chunk_size=chunk_size,
+        label="tier-2",
+        secondary_workers=config.runtime.secondary_workers,
+    )
+    warnings.extend(tier_warnings)
+
+    # The tier-2 signals carry the real disagreement; they replace the
+    # primary-only signals of the short list.
+    merged = dict(signals)
+    merged.update(tier_signals)
+    warnings.append(
+        f"two-tier strategy: the disagreement signal is defined for the "
+        f"{len(tier_signals)} best images of the pool (tier2_top_m={top_m})"
+    )
+    return merged, warnings
 
 
 def _rare_weights(config: ALConfig, taxonomy: list[str]) -> dict[str, float]:
@@ -303,6 +386,13 @@ def run_round(config: ALConfig, request: ALRequest) -> RunResult:
             "rare_classes": list(config.scoring.rare_classes),
             "hard_contexts": list(config.scoring.hard_contexts),
             "small_area_px": config.scoring.small_area_px,
+        },
+        "runtime": {
+            "strategy": config.runtime.strategy,
+            "workers": config.runtime.workers or default_worker_count(),
+            "secondary_workers": config.runtime.secondary_workers,
+            "chunk_size": config.runtime.chunk_size,
+            "tier2_top_m": config.runtime.tier2_top_m if config.runtime.strategy == "two_tier" else None,
         },
         "runtime_sec": runtime,
         "dataset_info": pool.dataset_info,

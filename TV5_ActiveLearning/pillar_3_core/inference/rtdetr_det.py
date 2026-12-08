@@ -102,8 +102,31 @@ class RTDETRDetector(UltralyticsDetector):
         except ImportError as exc:  # pragma: no cover - environment dependent
             raise RuntimeError("onnxruntime is required for the ONNX RT-DETR backend") from exc
         options = ort.SessionOptions()
-        options.intra_op_num_threads = max(1, int(self.device_threads or 8))
+        # The number of intra-op threads must be adapted to the number of
+        # worker processes: with N workers each opening K threads, the
+        # machine runs N*K threads and every process spends its time waiting
+        # for a core.  One thread per worker (plus the main thread) is the
+        # right setting; ONNX Runtime would otherwise spawn one thread per
+        # logical core in *every* process.
+        options.intra_op_num_threads = max(1, int(self.device_threads or 1))
+        options.inter_op_num_threads = 1
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # The CPU memory arena of ONNX Runtime caches the largest buffer it
+        # ever allocated and NEVER gives it back to the OS. Measured on the
+        # BDD100K pool (i5-1135G7, 16 GB):
+        #
+        #   arena ON  , batch 4  ->  904 MB RSS
+        #   arena ON  , batch 8  -> 1.565 MB RSS
+        #   arena ON  , batch 16 -> 2.975 MB RSS   (and 0,69 img/s)
+        #   arena OFF, batch 4  ->  256 MB RSS
+        #   arena OFF, batch 8  ->  257 MB RSS
+        #   arena OFF, batch 16 ->  253 MB RSS   (and 1,11 img/s)
+        #
+        # So the arena costs 12x the memory for *no* gain - it is even
+        # slower, because the arena grows and has to be reallocated. It is
+        # disabled: the working set of an RT-DETR worker stays at ~250 MB,
+        # whatever the batch size.
+        options.enable_cpu_mem_arena = False
         self._session = ort.InferenceSession(str(self.weights), sess_options=options,
                                              providers=["CPUExecutionProvider"])
         self._input_name = self._session.get_inputs()[0].name
@@ -130,12 +153,15 @@ class RTDETRDetector(UltralyticsDetector):
         import numpy as np
 
         if self._session is not None:
-            outputs: list[Any] = []
-            for tensor in tensors:
-                data = tensor.astype(np.float32) / 255.0
-                outputs.append(self._session.run(None, {self._input_name: data[None]}))
-            boxes = np.concatenate([o[0] for o in outputs], axis=0)
-            logits = np.concatenate([o[1] for o in outputs], axis=0)
+            # The graph has a dynamic batch axis, so the images of a sub-batch
+            # are forwarded in ONE call.  Running them one by one would pay
+            # the ONNX Runtime call overhead for every single image.
+            import numpy as np
+
+            data = np.stack(tensors).astype(np.float32) / 255.0
+            outputs = self._session.run(None, {self._input_name: data})
+            boxes = np.asarray(outputs[0])
+            logits = np.asarray(outputs[1])
             return boxes, logits
 
         import torch

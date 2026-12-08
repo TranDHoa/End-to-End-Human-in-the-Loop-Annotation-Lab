@@ -111,12 +111,17 @@ class MockDetector(Detector):
         return boxes
 
 
-def build_detector(spec: Any, *, root: Path | None = None, n_classes: int = 6):
+def build_detector(spec: Any, *, root: Path | None = None, n_classes: int = 6,
+                   device_threads: int | None = None):
     """Instantiate the backend matching the model specification.
 
     ``spec.framework`` selects the backend; ``ultralytics`` is used when a
     checkpoint exists, otherwise the mock backend is used (and the caller is
     warned about it).
+
+    ``device_threads`` bounds the number of threads the backend may open.
+    It must be adapted to the number of worker processes: with N workers each
+    opening K threads, the machine runs N*K threads on the same cores.
     """
     framework = getattr(spec, "framework", "ultralytics")
     weights = Path(getattr(spec, "path", ""))
@@ -133,7 +138,8 @@ def build_detector(spec: Any, *, root: Path | None = None, n_classes: int = 6):
                               conf_thresh=spec.conf_thresh, iou_thresh=spec.iou_thresh,
                               device=spec.device, class_map=spec.class_map,
                               n_classes=n_classes,
-                              cache_dir=getattr(spec, "cache_dir", None))
+                              cache_dir=getattr(spec, "cache_dir", None),
+                              device_threads=device_threads)
     if not weights.is_file():
         raise FileNotFoundError(
             f"checkpoint not found: {weights}. "

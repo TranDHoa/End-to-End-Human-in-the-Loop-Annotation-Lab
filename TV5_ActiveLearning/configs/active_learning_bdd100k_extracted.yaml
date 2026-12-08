@@ -116,5 +116,25 @@ output:
   write_rankings: true
   write_raw_cache: true
 
+# Execution settings of the scoring stage (see active_learning.yaml).
+#
+# The pool of this experiment holds 2.091 images, so the parallel gain is
+# modest but real: the two models are CPU-bound, and the workers split the
+# pool into chunks scored in separate processes.
+#
+# Measured on this machine (i5-1135G7, 4 physical cores, CPU only):
+#   1 worker, 2 models : ~1,0 s/anh
+#   4 workers, 2 models: ~0,6 s/anh  (the RT-DETR ONNX backend does not
+#                                         scale beyond 1 process on 4 cores)
+runtime:
+  workers: 0           # 0 = auto (one per physical core, capped at 4)
+  # The secondary model (RT-DETR-l, ONNX) does NOT scale with the number of
+  # processes (measured: 1,82 img/s in 1 process, 1,31 img/s in 4). It runs in
+  # a single process, while the primary model runs in `workers` processes.
+  secondary_workers: 1
+  chunk_size: 64
+  strategy: parallel   # both models score the whole pool
+  tier2_top_m: 20000
+
 # Scratch space (mock datasets, caches). NOT committed.
 work_dir: TV5_ActiveLearning_TMP/work

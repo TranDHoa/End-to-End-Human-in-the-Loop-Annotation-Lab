@@ -148,6 +148,7 @@ class ALRequest:
     dataset_config_path: str | None = None
     weights_override: dict[str, float] | None = None
     limit_images: int | None = None
+    runtime: dict[str, Any] | None = None
     manifest_path: str | None = None
     split_path: str | None = None
     classes_path: str | None = None

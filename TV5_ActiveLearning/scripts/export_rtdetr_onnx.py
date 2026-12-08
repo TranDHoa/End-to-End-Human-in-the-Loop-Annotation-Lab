@@ -62,6 +62,14 @@ def main(argv: list[str] | None = None) -> int:
         input_names=["images"],
         output_names=["dec_bboxes", "dec_scores"],
         opset_version=args.opset,
+        # The batch axis must stay dynamic: TV5 forwards a whole sub-batch in
+        # ONE ONNX Runtime call, and a graph frozen at batch=1 would pay the
+        # call overhead for every single image.
+        dynamic_axes={
+            "images": {0: "batch"},
+            "dec_bboxes": {0: "batch"},
+            "dec_scores": {0: "batch"},
+        },
         dynamo=False,
     )
     size_mb = os.path.getsize(args.out) / 1e6

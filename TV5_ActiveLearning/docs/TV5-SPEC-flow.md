@@ -28,6 +28,55 @@ Những điểm **khác** so với bản đặc tả đầu tiên:
 | 6 | **Model thứ hai không nạp được ⇒ không fail** | `pillar_3_core/pipeline.py` | Warning + tắt T2, vòng vẫn chạy. |
 | 7 | **5 test mới** (`TestTaxonomyMapping`) | `tests/test_module5.py` | Tổng số test: 19 → **32**. |
 | 8 | **Cảnh báo quota class không đạt** | `pillar_3_core/pipeline.py` | `traffic sign` không đạt được với COCO pretrained ⇒ phải báo cáo. |
+| 9 | **Chấm điểm đa tiến trình** | `pillar_3_core/parallel_scoring.py` | Pool được chia chunk cho N tiến trình worker. Artefact **không** đổi so với chạy 1 tiến trình. |
+| 10 | **Tách 2 giai đoạn theo backend** | `pillar_3_core/parallel_scoring.py` | YOLO scale được với đa tiến trình, RT-DETR-ONNX thì **không** ⇒ phải tách 2 giai đoạn. |
+| 11 | **`runtime.secondary_workers`** | `shared/config.py`, `configs/*.yaml` | Số tiến trình cho model thứ hai (mặc định **1**). |
+| 12 | **5 test mới** (`TestParallelScoring`) | `tests/test_module5.py` | Tổng số test: 32 → **37**. |
+
+### Hiệu năng đo trên máy thật (i5-1135G7, 4 lõi vật lý, 16 GB, CPU)
+
+**Tốc độ**
+
+| Backend | 1 tiến trình | 4 tiến trình | Kết luận |
+|---|---|---|---|
+| YOLO26n (PyTorch) | 10,82 img/s | 6,46 img/s **mỗi** tiến trình | **Scale tốt** ⇒ dùng `workers` tiến trình. |
+| RT-DETR-l (ONNX) | 1,82 img/s | 1,31 img/s **tổng** | **Không scale** ⇒ giữ `secondary_workers: 1`. |
+
+> Vì sao RT-DETR không scale? ONNX Runtime mở **thread pool riêng trong mỗi tiến trình**.
+> 4 tiến trình × 4 luồng = 16 luồng tranh chấp trên 4 lõi ⇒ tổng throughput **giảm**.
+> Vì vậy `score_pool()` chạy **2 giai đoạn**: giai đoạn 1 (YOLO, `workers` tiến trình),
+> giai đoạn 2 (RT-DETR, 1 tiến trình). Giai đoạn 2 **đọc lại** dự đoán của giai đoạn 1
+> từ cache ⇒ model chính **không** bị chạy 2 lần.
+
+**Bộ nhớ — nguyên nhân máy treo (đã sửa 2026-12-08)**
+
+Lần chạy trước đã làm máy **treo**. Nguyên nhân không phải số tiến trình mà là
+**memory arena của ONNX Runtime**:
+
+| Arena ONNX | Batch | RSS của tiến trình | Tốc độ |
+|---|---|---|---|
+| **Bật** (mặc định) | 4 | 904 MB | 0,89 img/s |
+| **Bật** | 8 | 1.565 MB | 0,71 img/s |
+| **Bật** | 16 | **2.975 MB** | 0,69 img/s |
+| **Tắt** | 4 | 256 MB | 0,79 img/s |
+| **Tắt** | 8 | 257 MB | 1,07 img/s |
+| **Tắt** | 16 | **253 MB** | **1,11 img/s** |
+
+Arena của ONNX Runtime giữ **buffer lớn nhất từng cấp phát** và **không bao giờ
+trả lại cho OS**. Với 4 worker ⇒ ~12 GB ⇒ máy 16 GB bắt đầu swap ⇒ treo.
+Tắt arena: RAM giảm **12×** và nhanh hơn **60 %**.
+
+Ba quy tắc giữ bộ nhớ có kiểm soát (xem `pillar_3_core/parallel_scoring.py`):
+
+1. **Mỗi worker chỉ nạp detector của giai đoạn đó.** Giai đoạn 1 (YOLO) không
+   nạp RT-DETR ⇒ tiết kiệm ~250 MB × số worker.
+2. **Tắt ONNX memory arena** (`options.enable_cpu_mem_arena = False`).
+3. **Ngân sách bộ nhớ** (`budget_worker_count`): số worker được giảm xuống khi
+   RAM khả dụng không đủ. Kết quả **không** phụ thuộc số worker ⇒ giảm worker
+   chỉ tốn thời gian, không mất tính đúng đắn.
+
+Kèm theo: `MAX_BATCH` của YOLO giảm 32 → **16**, `runtime.chunk_size` mặc định
+250 → **64** (một chunk giữ số dự đoán của 250 ảnh cùng lúc trong RAM).
 
 ---
 
@@ -116,7 +165,7 @@ End-to-End-Human-in-the-Loop-Annotation-Lab/
     │   ├── export_rtdetr_onnx.py          # export RT-DETR raw-decoder sang ONNX
     │   └── calibration_report.py          # kiểm chứng ranking trên val
     ├── docs/                              # đặc tả (flow / input / output)
-    └── tests/test_module5.py              # 32 unit + contract test
+    └── tests/test_module5.py              # 41 unit + contract test
 │
 └── TV5_ActiveLearning_TMP/                # ═══ RUNTIME — KHÔNG commit ═══
     ├── .gitignore                         #   chặn mọi thứ bên trong
@@ -287,6 +336,14 @@ eligible ⇔ base_split == pool_split
 | `rtdetr_det.py` | `RTDETRDetector` | Backend RT-DETR: query set + logit, `.pt` hoặc `.onnx` |
 | `mock_detector.py` | `MockDetector`, `build_detector` | Backend giả lập deterministic |
 
+#### Bộ nhớ của backend — ràng buộc cứng
+
+| Hạng mục | Giá trị | Vì sao |
+|---|---|---|
+| `MAX_BATCH` (YOLO) | 16 | RSS của 1 tiến trình: 235 MB (model) + ~280 MB (batch 16). Batch 32 ⇒ +930 MB. |
+| ONNX **memory arena** | **tắt** | Arena giữ buffer lớn nhất từng cấp phát và **không** trả lại OS: batch 16 ⇒ **2.975 MB** RSS thay vì **253 MB**. Tắt arena còn **nhanh hơn 60 %**. |
+| `intra_op_num_threads` | `device_threads` | ONNX Runtime mở thread pool riêng trong mỗi tiến trình; N×K luồng tranh chấp trên 4 lõi ⇒ throughput **giảm**. |
+
 #### Vấn đề kỹ thuật then chốt
 Ultralytics `predict()` trả `boxes.data = [x1,y1,x2,y2,conf,cls]` — **chỉ có xác suất của class được chọn**, mất vector đầy đủ ⇒ **không tính được margin/entropy**, đúng hai chiến lược mà slide bài giảng khuyến nghị. Đường NMS-free của YOLO26 (`nms=False`) cũng chỉ trả `conf`+`cls`.
 
@@ -371,7 +428,34 @@ Hàm điều phối:
 **Thứ tự bắt buộc**: `guardrail → quota → rank&cut → group closure → re-check`.
 Làm ngược (expand trước, quota sau) sẽ vượt K hoặc lệch quota. Ảnh thêm do group expansion được ghi riêng trong `run_meta.json` (`n_group_expanded`).
 
-### 5.4 `pipeline.py` — `run_round(config, request) -> RunResult`
+### 5.4 `parallel_scoring.py` — chấm điểm đa tiến trình
+
+| Hàm | Chức năng |
+|---|---|
+| `default_worker_count()` | Số worker khi `runtime.workers = 0`: mỗi lõi **vật lý**, tối đa 4. |
+| `available_memory_mb()` | RAM còn trống (MB), `-1` nếu không đọc được (`psutil` thiếu). |
+| `budget_worker_count(workers, phase)` | Giảm số worker cho vừa ngân sách RAM. **Không** bao giờ về 0. |
+| `score_pool(...)` | Chấm cả pool, 2 giai đoạn (xem bên dưới). |
+| `_run_phase(...)` | Chạy 1 giai đoạn với 1 hoặc N tiến trình. |
+
+**Hai giai đoạn**
+
+```
+giai đoạn 1: model chính (YOLO26n)   -> workers tiến trình (mặc định 4)
+             chỉ nạp detector chính
+giai đoạn 2: model thứ hai (RT-DETR) -> secondary_workers tiến trình (mặc định 1)
+             đọc lại dự đoán giai đoạn 1 TỪ CACHE -> không chạy lại model chính
+```
+
+Giai đoạn 2 **phải** nạp cả detector chính: `predict_batch` đọc cache và trả về
+dự đoán đã lưu mà **không** chạy forward pass. Nhờ vậy tín hiệu disagreement (T2)
+được tính trên đúng dự đoán của giai đoạn 1, và model chính không bị chạy 2 lần.
+
+**Bất biến**: kết quả **không** phụ thuộc số worker, số chunk, hay số tiến trình
+mà ngân sách RAM đã giảm. Lý do: mỗi ảnh được chấm độc lập, chuẩn hoá rank áp
+dụng sau trên tập tín hiệu đã gộp, và thứ tự chunk được khôi phục trước khi gộp.
+
+### 5.5 `pipeline.py` — `run_round(config, request) -> RunResult`
 
 Đây là orchestrator, gần như không thay đổi:
 
@@ -408,7 +492,7 @@ quota not fully satisfied: class quota 'traffic sign': 65/140 images (target 20%
 Đây là hành vi **đúng**: quota là heuristic, không đạt được thì phải báo cáo chứ
 không được im lặng.
 
-### 5.5 `artifacts.py` & `reporting.py`
+### 5.6 `artifacts.py` & `reporting.py`
 - `write_selection` → `selected_images.csv` (đúng format script 04).
 - `build_score_rows` / `write_scores` → `scores.csv` (39 cột).
 - `write_rankings` → `rankings/full.csv` (projection 5 cột).
@@ -466,6 +550,22 @@ Khai báo bộ dữ liệu: `adapter`, `root`, `pool_split`, `manifest`, cột k
 - `quotas.classes` / `quotas.context` / `quotas.context_max`.
 - `diversity.mode`, `diversity.max_per_stratum`.
 - `output.dir`, `work_dir`.
+- `runtime.*` — cấu hình thực thi (xem bảng dưới).
+
+#### Khối `runtime`
+
+| Khoá | Mặc định | Ý nghĩa |
+|---|---|---|
+| `workers` | `0` | Số tiến trình worker cho **model chính**. `0` = auto (mỗi lõi vật lý, tối đa 4). |
+| `secondary_workers` | `1` | Số tiến trình cho **model thứ hai**. Giữ `1`: RT-DETR-ONNX không scale (mỗi tiến trình tự mở thread pool riêng). |
+| `chunk_size` | `64` | Số ảnh giao cho 1 worker. Giới hạn RAM của worker (giảm từ 250 → 64 sau sự cố treo máy). |
+| `strategy` | `parallel` | `parallel` = 2 model chấm cả pool; `two_tier` = model thứ hai chỉ chấm `tier2_top_m` ảnh đầu bảng xếp hạng. |
+| `tier2_top_m` | `20000` | Độ dài short list của chiến lược `two_tier`. |
+
+Ngoài ra còn có **ngân sách bộ nhớ** tự động (`budget_worker_count`): nếu RAM
+khả dụng không đủ cho số worker yêu cầu, số worker bị giảm xuống (tối thiểu 1)
+và một dòng cảnh báo được in ra. Vì kết quả **không** phụ thuộc số worker, việc
+giảm worker chỉ tốn thời gian chứ không mất tính đúng đắn.
 
 **Không có giá trị mặc định ẩn trong code cho tham số quyết định kết quả.**
 
@@ -474,8 +574,8 @@ Khai báo bộ dữ liệu: `adapter`, `root`, `pool_split`, `manifest`, cột k
 ## 8. Kiểm thử
 
 ```bash
-python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 32 test
-python -m pytest TV5_ActiveLearning/tests -q                        # 32 test
+python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 41 test
+python -m pytest TV5_ActiveLearning/tests -q                        # 41 test
 python TV5_ActiveLearning/scripts/simulate_pipeline_call.py --dataset mock_v1 --mode mock
 python TV5_ActiveLearning/scripts/validate_selection.py --dataset mock_v1 --mode mock --selected TV5_ActiveLearning_TMP/outputs/round_1/selected_images.csv
 python TV5_ActiveLearning/scripts/calibration_report.py --dataset mock_v1 --mode mock
@@ -494,6 +594,7 @@ python TV5_ActiveLearning/scripts/calibration_report.py --dataset mock_v1 --mode
 | `TestMockFidelityToTV1` | hash/group_id/split.json của mock khớp công thức TV1 |
 | `TestArchitectureInvariants` | pre-label **không** được đọc; round 0 bị từ chối; round 1 dùng checkpoint TV4 |
 | **`TestTaxonomyMapping`** | *(mới 2026-12-07)* lớp COCO ngoài taxonomy bị loại (`-1`); khoá tên/khoá số; identity khi không có map |
+| **`TestParallelScoring`** | *(mới 2026-12-08)* số worker / chunk size **không** ảnh hưởng kết quả; ngân sách RAM giảm số worker nhưng **không** về 0; mỗi worker chỉ nạp detector của giai đoạn đó |
 
 ---
 
@@ -543,7 +644,8 @@ python TV5_ActiveLearning/scripts/run_module5.py \
 | Model chính | `yolo26n.pt` (COCO pretrained, `framework: ultralytics`) |
 | Model thứ hai | `rtdetr-l-raw.onnx` (`framework: rtdetr`) |
 | Pool | 2.091 ảnh · K = 700 |
-| Thời gian | 1.554 s (≈ 26 phút, CPU 4 lõi) |
+| Thời gian (bản tuần tự, 2026-12-07) | 1.554 s (≈ 26 phút, CPU 4 lõi) |
+| Thời gian (bản đa tiến trình, 2026-12-08) | xem §9.4 |
 | Kết quả | 700 ảnh chọn · 684 ảnh có disagreement > 0 |
 | Warning | quota `traffic sign` 65/140 (giới hạn tập nhãn COCO — SPEC-input §4.6) |
 
@@ -556,7 +658,27 @@ Artefact: `TV5_ActiveLearning_TMP/outputs/bdd100k_3000_r1/`
 > Điều đó làm `traffic sign` không đạt được quota (§4.6). Ở production, TV5 luôn
 > dùng checkpoint TV4 (đã huấn luyện trên taxonomy M50) nên giới hạn này không còn.
 
-### 9.3 Cache dự đoán
+### 9.4 Vòng đa tiến trình (2026-12-08) — sau sự cố treo máy
+
+Lần chạy đầu tiên với 4 worker đã làm máy **treo**. Sau khi sửa (tắt ONNX
+memory arena, mỗi worker chỉ nạp detector của giai đoạn đó, thêm ngân sách RAM):
+
+```bash
+python TV5_ActiveLearning/scripts/run_module5.py \
+    --config TV5_ActiveLearning/configs/active_learning_bdd100k_extracted.yaml \
+    --dataset-id bdd100k_3000 --round 1 --budget-k 700
+```
+
+| Giai đoạn | Cấu hình | Tốc độ | RSS |
+|---|---|---|---|
+| 1 — YOLO26n | 4 worker | **12 img/s** | 4 × ~250 MB |
+| 2 — RT-DETR-l ONNX | 1 worker | 1 img/s | ~1.016 MB (1 tiến trình) |
+
+> **Bộ nhớ là ràng buộc cứng.** Đo được: 1 tiến trình RT-DETR dùng **1.016 MB**
+> (trước khi sửa: ~3 GB ⇒ 4 worker ⇒ ~12 GB ⇒ swap ⇒ treo máy).
+> Ngân sách RAM tự động giảm số worker nếu máy không đủ dung lượng.
+
+### 9.5 Cache dự đoán
 
 `work_dir/cache/<model_id>/<image_id>.json` lưu box + vector xác suất của từng ảnh.
 Nhờ đó, đổi trọng số hay đổi quota thì **chấm lại** pool gần như tức thì, không phải

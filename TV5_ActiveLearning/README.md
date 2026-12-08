@@ -1,5 +1,8 @@
 # TV5 — Module 5: Active Learning / Hard Case Mining
 
+> **Cập nhật 2026-12-08:** chấm điểm chạy **đa tiến trình** và được giới hạn bộ nhớ
+> (sự cố máy treo do ONNX memory arena — xem `docs/TV5-SPEC-flow.md` §0.1). 41 test.
+>
 > **Cập nhật 2026-12-07:** tài liệu đã đồng bộ với code sau vòng thực nghiệm
 > BDD100K 3.000 ảnh (backend RT-DETR + ONNX raw-decoder, sửa phép chiếu taxonomy,
 > 32 test). Xem `docs/TV5-SPEC-flow.md` §0.1 để biết chi tiết thay đổi.
@@ -181,11 +184,49 @@ guardrail → quota → rank & cut → đóng nhóm rò rỉ → kiểm tra lạ
 
 ---
 
+## Hiệu năng & bộ nhớ
+
+Chấm điểm chạy **đa tiến trình** (`pillar_3_core/parallel_scoring.py`): pool được
+chia chunk cho N worker, mỗi worker nạp detector một lần rồi xử lý chunk.
+
+**Bộ nhớ là ràng buộc cứng, không phải tuỳ chọn.** Lần chạy trước đã làm máy
+16 GB **treo**. Nguyên nhân: *memory arena* của ONNX Runtime giữ buffer lớn nhất
+từng cấp phát và **không bao giờ trả lại cho OS**.
+
+| | Batch 16 | Tốc độ |
+|---|---|---|
+| Arena **bật** (mặc định ONNX) | **2.975 MB** RSS | 0,69 img/s |
+| Arena **tắt** (bản hiện tại) | **253 MB** RSS | **1,11 img/s** |
+
+Ba biện pháp trong code:
+
+1. **Tắt ONNX memory arena** ⇒ RAM giảm **12×**, nhanh hơn **60 %**.
+2. **Mỗi worker chỉ nạp detector của giai đoạn đó** ⇒ giai đoạn YOLO không tốn
+   ~250 MB × số worker cho session RT-DETR.
+3. **Ngân sách bộ nhớ tự động** (`budget_worker_count`): số worker bị giảm khi
+   RAM khả dụng không đủ. Kết quả **không** phụ thuộc số worker nên không mất
+   tính đúng đắn.
+
+Cấu hình liên quan trong `configs/active_learning.yaml`:
+
+```yaml
+runtime:
+  workers: 0            # 0 = auto (mỗi lõi vật lý, tối đa 4)
+  secondary_workers: 1  # RT-DETR-ONNX không scale đa tiến trình
+  chunk_size: 64        # ảnh / chunk (giới hạn RAM của worker)
+```
+
+> **Vì sao RT-DETR không scale đa tiến trình?** ONNX Runtime mở thread pool riêng
+> trong *mỗi* tiến trình ⇒ 4 tiến trình × 4 luồng tranh chấp trên 4 lõi ⇒ tổng
+> throughput **giảm** (1,82 → 1,31 img/s). Vì vậy model thứ hai chạy 1 tiến trình.
+
+---
+
 ## Kiểm thử
 
 ```bash
-python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 32 test
-python -m pytest TV5_ActiveLearning/tests -q                        # 32 test
+python -m unittest discover -s TV5_ActiveLearning/tests -t . -v     # 41 test
+python -m pytest TV5_ActiveLearning/tests -q                        # 41 test
 ```
 
 ---

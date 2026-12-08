@@ -1,8 +1,8 @@
 # TV5 — Module 5: Đặc tả INPUT
 
-> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-07** (sau vòng thử nghiệm
-> BDD100K 3.000 ảnh). Các thay đổi so với bản trước được ghi ở
-> [`TV5-SPEC-flow.md`](TV5-SPEC-flow.md) §0.1.
+> **Trạng thái tài liệu:** đồng bộ với code ngày **2026-12-08** (sau vòng thử nghiệm
+> BDD100K 3.000 ảnh và bản sửa bộ nhớ cho chấm điểm đa tiến trình). Các thay đổi
+> so với bản trước được ghi ở [`TV5-SPEC-flow.md`](TV5-SPEC-flow.md) §0.1.
 
 Tài liệu này đặc tả **mọi thứ Module 5 nhận vào**, ở ba cấp độ:
 
@@ -366,6 +366,20 @@ Backend `rtdetr` (`pillar_3_core/inference/rtdetr_det.py`) xử lý:
 > là output của decoder** (kết quả cuối); `x[2]`, `x[3]` là đề xuất của encoder,
 > chỉ dùng làm seed cho query khi huấn luyện. Lấy nhầm index ⇒ kết quả sai lệch hoàn toàn.
 
+> **Bộ nhớ của backend ONNX (ràng buộc cứng).** Memory arena của ONNX Runtime giữ
+> buffer lớn nhất từng cấp phát và **không bao giờ trả lại cho OS**. Đo trên pool
+> BDD100K (i5-1135G7, 16 GB):
+>
+> | Arena | Batch | RSS | Tốc độ |
+> |---|---|---|---|
+> | bật (mặc định) | 16 | **2.975 MB** | 0,69 img/s |
+> | **tắt** (bản hiện tại) | 16 | **253 MB** | **1,11 img/s** |
+>
+> ⇒ Arena được **tắt** trong `rtdetr_det.py::_load_onnx`. Với 4 worker, arena bật sẽ
+> ngốn ~12 GB ⇒ máy 16 GB swap ⇒ treo. Ngoài ra `intra_op_num_threads` bị giới hạn
+> theo số worker vì mỗi tiến trình tự mở thread pool riêng ⇒ RT-DETR **không**
+> scale đa tiến trình (1,82 → 1,31 img/s khi tăng từ 1 lên 4 tiến trình).
+
 ### 3.2 `budget`
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
@@ -433,6 +447,30 @@ quotas:
 | `output.write_rankings` | `true` | Ghi thêm `rankings/full.csv`. |
 | `output.write_raw_cache` | `true` | Ghi cache điểm thô (cho re-rank). |
 | `work_dir` | `TV5_ActiveLearning_TMP/work` | Nơi làm việc tạm. **Không commit.** |
+
+### 3.7 `runtime` — cấu hình thực thi
+
+```yaml
+runtime:
+  workers: 0            # 0 = auto (mỗi lõi vật lý, tối đa 4)
+  secondary_workers: 1  # RT-DETR-ONNX không scale đa tiến trình
+  chunk_size: 64        # ảnh / chunk
+  strategy: parallel    # parallel | two_tier
+  tier2_top_m: 20000
+```
+
+| Trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `workers` | `0` | Số tiến trình worker cho **model chính**. `0` = auto: mỗi lõi **vật lý**, tối đa 4. |
+| `secondary_workers` | `1` | Số tiến trình cho **model thứ hai**. Giữ `1`: mỗi tiến trình ONNX tự mở thread pool riêng ⇒ nhiều tiến trình làm throughput **giảm**. |
+| `chunk_size` | `64` | Số ảnh giao cho 1 worker. Giới hạn RAM của worker (giảm từ 250 → 64 sau sự cố treo máy). |
+| `strategy` | `parallel` | `parallel`: 2 model chấm cả pool. `two_tier`: model thứ hai chỉ chấm `tier2_top_m` ảnh đầu bảng xếp hạng (T2 chỉ có ý nghĩa ở đầu bảng). |
+| `tier2_top_m` | `20000` | Độ dài short list của chiến lược `two_tier`. |
+
+Ngoài ra còn có **ngân sách bộ nhớ** tự động (`budget_worker_count`): nếu RAM khả
+dụng không đủ cho số worker yêu cầu, số worker bị **giảm xuống** (tối thiểu 1)
+và một dòng cảnh báo được in ra. Vì kết quả **không** phụ thuộc số worker, việc
+giảm worker chỉ tốn thời gian chứ không mất tính đúng đắn.
 
 > **Phân giải đường dẫn.** Mọi đường dẫn tương đối trong YAML được phân giải theo
 > **PROJECT ROOT** (thư mục cha của `TV5_ActiveLearning/`), không theo thư mục làm

@@ -47,7 +47,11 @@ MAX_CANDIDATES = 300
 # Number of images that are forwarded in one go. The forward pass keeps every
 # image of the batch in memory (plus the raw head output), so this bound keeps
 # the peak RAM of a full-pool round low enough for a 16 GB machine.
-MAX_BATCH = 32
+#
+# Measured on an i5-1135G7 (16 GB RAM): the working set of one YOLO26n
+# process is ~235 MB with the model loaded, +280 MB at batch 4, +930 MB at
+# batch 32. The batch size is therefore the main lever on the memory.
+MAX_BATCH = 16
 
 
 class UltralyticsDetector(Detector):
