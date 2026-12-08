@@ -158,6 +158,9 @@ class Steps:
         self.auto = cfg.get("automation", {})
         self.prelabel_mode = prelabel_mode  # None | "replace" | "use-existing"
         self._tv3 = None
+        if self.auto.get("tv3_state_dir"):  # e.g. a trial copy: keep its CVAT importer state apart
+            # TV3 keeps its state under %LOCALAPPDATA%\TV3CvatImporter (see state_directory()).
+            os.environ["LOCALAPPDATA"] = str((root / self.auto["tv3_state_dir"]).resolve())
 
     # -- helpers
     def sh(self, *command: str) -> str:
