@@ -52,6 +52,11 @@ __pycache__/
 **/credentials.json
 **/service-account*.json
 
+# TV4 training: unfinished/failed attempts and full local training history are never handed off.
+/artifacts/models/*.building/
+/artifacts/models/*.failed-*/
+/artifacts/models/*_training_run/
+
 /downloads/
 /handover/
 /dataset.building/
