@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Run one active-learning round on Kaggle from this machine (TV4 trains on Kaggle only).
+
+  python -m pipeline.kaggle_round --round N --kaggle-dataset owner/slug --kaggle-kernel owner/slug \
+      --confirm-upload [--dry-run]
+
+Uploads (one private dataset version): released rounds 0..N, val, the filtered manifest,
+the next round's pool shard (candidates.csv + images), the previous round's two checkpoints
+and their metrics, and the code. The kernel runs pipeline/kernel_round.py: train YOLO26n and
+RT-DETR-L, both predict the shard, pick round N+1, and the old model predicts the picks.
+
+Installed here, each through a staging directory (nothing is overwritten):
+  artifacts/models/round_N/, artifacts/models/round_N_aux/, artifacts/hardcases/round_N+1/
+
+The pool shards are fixed once (artifacts/pool_shards/pool_shards.csv, commit it): later
+manifests have fewer pool images, and re-sharding would move images between shards.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+import yaml  # noqa: E402
+
+from pipeline import hard_cases, pool_shards  # noqa: E402
+
+CONFIG = PROJECT_ROOT / "pipeline" / "config.yaml"
+SHARDS = PROJECT_ROOT / "artifacts" / "pool_shards" / "pool_shards.csv"
+PIPELINE_CODE = (
+    Path("pipeline") / "__init__.py",
+    Path("pipeline") / "hard_cases.py",
+    Path("pipeline") / "kernel_round.py",
+    Path("TV2_Prelabel") / "scripts" / "prelabel.py",
+    Path("TV4_Training") / "__init__.py",
+    Path("TV4_Training") / "scripts" / "__init__.py",
+)
+PRETRAINED = {"yolo26n": "yolo26n.pt", "rtdetr_l": "rtdetr-l.pt"}
+BATCH = {"yolo26n": 16, "rtdetr_l": 8}  # RT-DETR-L at 640 does not fit 16 on a T4
+
+
+def load_config(path: Path = CONFIG) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- what to upload
+def ensure_shards(manifest: Path, cfg: dict[str, Any], path: Path = SHARDS) -> list[dict[str, str]]:
+    """Shards are created once, from the manifest as it is then, and reused every round."""
+    if not path.is_file():
+        rows = pool_shards.build_shards(pool_shards.unlabeled_pool(pool_shards.read_rows(manifest)),
+                                        cfg["pool"]["shard_size"], cfg["pool"]["seed"])
+        meta = {"seed": cfg["pool"]["seed"], "shard_size": cfg["pool"]["shard_size"],
+                "created": time.strftime("%Y-%m-%dT%H:%M:%S"), **pool_shards.summary(rows)}
+        pool_shards.write_shards(path, rows, meta)
+        print(f"Created {path} ({meta.get('shards')} shards); commit it so every round uses the same shards.")
+    return pool_shards.read_rows(path)
+
+
+def next_shard(round_number: int, shard_rows: list[dict[str, str]]) -> int:
+    count = len({r["shard"] for r in shard_rows})
+    return pool_shards.shard_for_round(round_number + 1, count)  # round N picks images for round N+1
+
+
+def kernel_config(round_number: int, cfg: dict[str, Any], has_previous: bool) -> dict[str, Any]:
+    t = cfg["training"]
+    main, aux = t["main_model"], t["aux_model"]
+    if has_previous:  # continue from the previous round; its YOLO26n is also the "old model"
+        weights = {"main": "weights/main.pt", "aux": "weights/aux.pt", "old": "weights/main.pt"}
+    else:
+        weights = {"main": PRETRAINED[main], "aux": PRETRAINED[aux], "old": PRETRAINED[main]}
+    return {
+        "round": round_number, "main_model": main, "aux_model": aux,
+        "epochs": t["epochs_next"] if has_previous else t["epochs_first"], "imgsz": t["imgsz"],
+        "batch": {**BATCH, **t.get("batch", {})}, "seed": t.get("seed", 42), "workers": t.get("workers", 2),
+        "top_k": t.get("top_k", 100), "device": "0", "weights": weights,
+        "old_model": {"coco": not has_previous},  # pretrained YOLO26n speaks COCO ids
+        "selection": {**hard_cases.DEFAULTS, **cfg["selection"]},
+    }
+
+
+def previous_models(round_number: int, models_root: Path) -> tuple[Path, Path] | None:
+    if round_number == 0:
+        return None
+    main, aux = models_root / f"round_{round_number - 1}", models_root / f"round_{round_number - 1}_aux"
+    missing = [str(p / name) for p in (main, aux) for name in ("best.pt", "metrics.json") if not (p / name).is_file()]
+    if missing:
+        raise FileNotFoundError(f"Round {round_number} continues from round {round_number - 1}; missing {missing}")
+    return main, aux
+
+
+def add_shard(stage: Path, dataset_root: Path, manifest: Path, candidates: list[dict[str, str]]) -> None:
+    paths = {r["image_id"]: r["image_path"] for r in hard_cases.read_csv(manifest)}
+    images = stage / "pool_shard" / "images"
+    images.mkdir(parents=True)
+    missing = [c["image_id"] for c in candidates if not (dataset_root / paths.get(c["image_id"], "?")).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"{len(missing)} shard images are not on this machine (e.g. {missing[:3]}); "
+            f"run `dvc pull dataset/pool.dvc` first")
+    for c in candidates:
+        shutil.copy2(dataset_root / paths[c["image_id"]], images / c["image_id"])
+    hard_cases.write_csv(stage / "pool_shard" / "candidates.csv", candidates, pool_shards.FIELDS)
+
+
+def add_code(stage: Path) -> None:
+    code = stage / "training_code"
+    for relative in PIPELINE_CODE:
+        source = PROJECT_ROOT / relative
+        target = code / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_file():
+            shutil.copy2(source, target)
+        else:
+            target.write_text("", encoding="utf-8")  # package marker that only exists implicitly here
+
+
+def build_upload(stage: Path, round_number: int, dataset_ref: str, dataset_root: Path, manifest: Path,
+                 classes: Path, data_version: dict[str, Any], cfg: dict[str, Any],
+                 models_root: Path, shards_path: Path = SHARDS) -> dict[str, Any]:
+    from TV4_Training.scripts.run_kaggle_round import build_upload_dataset
+
+    previous = previous_models(round_number, models_root)
+    build_upload_dataset(stage, dataset_root, manifest, classes, round_number, dataset_ref,
+                         previous[0] / "metrics.json" if previous else None, data_version)
+    shard_rows = ensure_shards(manifest, cfg, shards_path)
+    shard = next_shard(round_number, shard_rows)
+    candidates = hard_cases.shard_candidates(shards_path, shard, manifest)
+    if not candidates:
+        raise ValueError(f"Shard {shard} has no unlabeled pool images left")
+    add_shard(stage, dataset_root, manifest, candidates)
+    if previous:
+        (stage / "weights").mkdir()
+        shutil.copy2(previous[0] / "best.pt", stage / "weights" / "main.pt")
+        shutil.copy2(previous[1] / "best.pt", stage / "weights" / "aux.pt")
+        shutil.copy2(previous[1] / "metrics.json", stage / "previous_metrics_aux.json")
+    add_code(stage)
+    kcfg = kernel_config(round_number, cfg, previous is not None)
+    kcfg["shard"] = shard
+    (stage / "kernel_config.json").write_text(json.dumps(kcfg, indent=2) + "\n", encoding="utf-8")
+    return kcfg
+
+
+KERNEL_STUB = '''#!/usr/bin/env python3
+"""Generated by pipeline/kaggle_round.py: round {round} (train both models, mine round {next_round})."""
+import subprocess, sys
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+matches = [p.parent for p in Path("/kaggle/input").rglob("kernel_config.json")]
+if len(matches) != 1:
+    raise RuntimeError(f"expected one attached dataset with kernel_config.json, found {{matches}}")
+INPUT = matches[0]
+sys.path.insert(0, str(INPUT / "training_code"))
+try:
+    installed = version("ultralytics")
+except PackageNotFoundError:
+    installed = None
+if installed != "{ultralytics}":
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "ultralytics=={ultralytics}"], check=True)
+import torch
+if not torch.cuda.is_available():
+    raise RuntimeError("Enable a GPU accelerator for this Kaggle kernel.")
+from pipeline import kernel_round
+sys.exit(kernel_round.main(["--input", str(INPUT), "--output", "/kaggle/working"]))
+'''
+
+
+def build_kernel(kernel_dir: Path, dataset_ref: str, kernel_ref: str, round_number: int,
+                 machine_shape: str) -> None:
+    from TV4_Training.scripts.run_round import ULTRALYTICS_VERSION
+
+    kernel_dir.mkdir(parents=True, exist_ok=True)
+    (kernel_dir / "kernel_round_stub.py").write_text(
+        KERNEL_STUB.format(round=round_number, next_round=round_number + 1, ultralytics=ULTRALYTICS_VERSION),
+        encoding="utf-8")
+    metadata = {
+        "id": kernel_ref, "title": kernel_ref.split("/", 1)[1].replace("-", " ").replace("_", " "),
+        "code_file": "kernel_round_stub.py", "language": "python", "kernel_type": "script",
+        "is_private": "true", "enable_gpu": "true",
+        "enable_internet": "true",  # pip install ultralytics, pretrained weights in round 0
+        "machine_shape": machine_shape, "dataset_sources": [dataset_ref],
+        "competition_sources": [], "kernel_sources": [], "model_sources": [],
+    }
+    (kernel_dir / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- what comes back
+def install_hardcases(download_root: Path, target: Path) -> None:
+    found = [p.parent for p in download_root.rglob("selected_images.csv") if p.parent.name == target.name]
+    if len(found) != 1:
+        raise FileNotFoundError(f"Expected one {target.name}/selected_images.csv in {download_root}, found {len(found)}")
+    if target.exists():
+        raise FileExistsError(f"{target} already exists; move it before installing a new run")
+    stage = target.with_name(target.name + ".building")
+    if stage.exists():
+        shutil.rmtree(stage)
+    shutil.copytree(found[0], stage)
+    receipt = next(download_root.rglob("kernel_round.json"), None)
+    if receipt is not None:
+        shutil.copy2(receipt, stage / "kernel_round.json")
+    stage.rename(target)
+
+
+def install_outputs(download_root: Path, round_number: int, project: Path = PROJECT_ROOT) -> dict[str, Path]:
+    from TV4_Training.scripts.run_kaggle_round import install_kernel_output
+
+    models = project / "artifacts" / "models"
+    installed = {"main": models / f"round_{round_number}", "aux": models / f"round_{round_number}_aux",
+                 "hardcases": project / "artifacts" / "hardcases" / f"round_{round_number + 1}"}
+    install_kernel_output(download_root, installed["main"])
+    install_kernel_output(download_root, installed["aux"])
+    install_hardcases(download_root, installed["hardcases"])
+    return installed
+
+
+# ---------------------------------------------------------------- main
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--round", type=int, required=True, help="Released round to train on (picks round+1)")
+    parser.add_argument("--kaggle-dataset", required=True, help="Existing private Kaggle dataset owner/slug")
+    parser.add_argument("--kaggle-kernel", required=True, help="Kaggle kernel owner/slug to update and run")
+    parser.add_argument("--dataset-root", type=Path, default=PROJECT_ROOT / "dataset")
+    parser.add_argument("--classes", type=Path, default=PROJECT_ROOT / "config" / "classes.json")
+    parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--machine-shape", default="NvidiaTeslaT4")
+    parser.add_argument("--timeout-seconds", type=int, default=43200)
+    parser.add_argument("--poll-seconds", type=int, default=60)
+    parser.add_argument("--skip-dvc-pull", action="store_true")
+    parser.add_argument("--allow-unreleased-data", action="store_true", help="Experiments only")
+    parser.add_argument("--dry-run", action="store_true", help="Build the upload in --keep and stop")
+    parser.add_argument("--keep", type=Path, help="Build the upload here instead of a temporary directory")
+    parser.add_argument("--confirm-upload", action="store_true",
+                        help="Acknowledge uploading QC data and pool images to the private Kaggle dataset")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    from scripts.al_helpers import collect_data_version, require_released_data
+    from TV4_Training.scripts.run_kaggle_round import (
+        kaggle_command, salvage_kernel_output, validate_reference, wait_for_status)
+    from TV4_Training.scripts.run_round import ensure_output_available, pull_inputs
+
+    args = parse_args(argv)
+    if not (args.dry_run or args.confirm_upload):
+        raise SystemExit("Pass --confirm-upload once the Kaggle dataset is confirmed private (or use --dry-run).")
+    dataset_ref = validate_reference(args.kaggle_dataset, "--kaggle-dataset")
+    kernel_ref = validate_reference(args.kaggle_kernel, "--kaggle-kernel")
+    cfg = load_config(args.config)
+    n = args.round
+    dataset_root = args.dataset_root.resolve()
+    manifest = dataset_root / "metadata" / "data_manifest.csv"
+    if not args.skip_dvc_pull:
+        pull_inputs(n)
+    data_version = collect_data_version(PROJECT_ROOT, dataset_root, n, manifest)
+    if not args.allow_unreleased_data:
+        require_released_data(data_version)
+    models = PROJECT_ROOT / "artifacts" / "models"
+    for target in (models / f"round_{n}", models / f"round_{n}_aux"):
+        ensure_output_available(target)
+    hard_target = PROJECT_ROOT / "artifacts" / "hardcases" / f"round_{n + 1}"
+    if hard_target.exists():
+        raise FileExistsError(f"{hard_target} already exists")
+
+    with tempfile.TemporaryDirectory(prefix="pipeline_kaggle_round_") as temporary:
+        work = args.keep.resolve() if args.keep else Path(temporary)
+        upload, kernel_dir = work / "dataset", work / "kernel"
+        if upload.exists():
+            raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
+        upload.mkdir(parents=True)
+        kcfg = build_upload(upload, n, dataset_ref, dataset_root, manifest, args.classes, data_version, cfg, models)
+        build_kernel(kernel_dir, dataset_ref, kernel_ref, n, args.machine_shape)
+        images = len(list((upload / "pool_shard" / "images").iterdir()))
+        size_gb = sum(p.stat().st_size for p in upload.rglob("*") if p.is_file()) / 1e9
+        print(f"Round {n}: shard {kcfg['shard']} ({images} images), epochs {kcfg['epochs']}, "
+              f"upload {size_gb:.2f} GB in {upload}")
+        if args.dry_run:
+            print("Dry run: nothing uploaded.")
+            return 0
+
+        kaggle_command("datasets", "version", "-p", str(upload), "-m", f"pipeline round {n}", "-r", "zip", "-t")
+        wait_for_status(["datasets", "status", dataset_ref], args.timeout_seconds, args.poll_seconds,
+                        ("COMPLETE", "READY", "SUCCEEDED"), ("RUNNING", "PROCESSING", "PENDING", "QUEUED"))
+        kaggle_command("kernels", "push", "-p", str(kernel_dir), "--timeout", str(min(args.timeout_seconds, 43200)))
+        try:
+            status = wait_for_status(["kernels", "status", kernel_ref], args.timeout_seconds, args.poll_seconds,
+                                     ("COMPLETE", "SUCCEEDED"), ("RUNNING", "PENDING", "QUEUED", "STARTING"),
+                                     require_pending=True)
+        except RuntimeError:
+            salvage_kernel_output(kernel_ref, models / f"round_{n}")
+            raise
+        print(f"Kaggle round finished: {status}")
+        download = work / "output"
+        download.mkdir()
+        kaggle_command("kernels", "output", kernel_ref, "-p", str(download), "-o")
+        installed = install_outputs(download, n)
+    for key, path in installed.items():
+        print(f"{key}: {path}")
+    print(json.dumps(json.loads((installed["hardcases"] / "mining_report.json").read_text(encoding="utf-8"))
+                     ["unseen_data"], indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
