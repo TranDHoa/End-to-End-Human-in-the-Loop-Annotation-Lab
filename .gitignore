@@ -18,6 +18,10 @@ __pycache__/
 /dataset/metadata/
 /dataset/round_*/
 /dataset.building/
+# TV2 automation: in-progress, failed and replaced pre-label builds stay local.
+/artifacts/prelabel/*.building/
+/artifacts/prelabel/*.failed-*/
+/artifacts/prelabel/*.previous-*/
 /.dvc/*
 !/.dvc/config
 !/.dvc/.gitignore

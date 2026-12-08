@@ -126,6 +126,25 @@ dvc pull -r base_storage dataset/metadata.dvc -j 2
 
 Nhận 2.000 ảnh seed chưa công bố GT và 1.000 ảnh val. Sử dụng hai mô hình đã thống nhất, ánh xạ class về ID 0–5, viết guideline, xuất YOLO pre-label và JSON prediction cho TV3. Val chỉ dùng calibration/đánh giá phát triển, không trộn vào train seed.
 
+#### Tự động chạy một round pre-label
+
+`TV2_Prelabel/scripts/run_prelabel_round.py` chạy liền các bước `prelabel.py` → `merge_predictions.py --write-labels` → `auto_qc.py` → `make_package.py` với cấu hình `TV2_Prelabel/configs/prelabel_config.yaml`, rồi xuất gói `artifacts/prelabel/round_N/` cho watcher của TV3.
+
+```powershell
+# Round 0: toàn bộ seed TV1 đã phát hành (script 04 yêu cầu đủ seed)
+python TV2_Prelabel/scripts/run_prelabel_round.py --round 0 --pull --device 0
+# Round N>0: đúng danh sách TV5 (artifacts/hardcases/round_N/selected_images.csv)
+python TV2_Prelabel/scripts/run_prelabel_round.py --round 1 --pull --device 0
+# Chạy thử vài ảnh: ghi vào .work/prelabel_trial, không bao giờ phát hành
+python TV2_Prelabel/scripts/run_prelabel_round.py --round 0 --limit 20
+```
+
+- Chọn ảnh theo đúng luật script 04: round 0 lấy mọi ảnh `train_seed` chưa gán nhãn; round N lấy đúng ảnh TV5 chọn, phải còn trong pool và đủ nhóm `group_id`. Số round phải bằng số round TV1 đã phát hành trong `split.json`.
+- Trước khi xuất, tool kiểm tra: mỗi ảnh một file YOLO hợp lệ (TXT rỗng cho ảnh âm tính), ảnh trong ZIP trùng md5 với manifest TV1, thứ tự lớp khớp `config/classes.json` và `cvat_labels.json`.
+- Gói được dựng trong `round_N.building/` và chỉ đổi tên thành `round_N/` khi đầy đủ. Lần chạy bị ngắt sẽ tiếp tục từ dự đoán model đã lưu. Gói đã phát hành chỉ thay khi có `--replace` (bản cũ chuyển sang `round_N.previous-<thời gian>/`, không xóa); thống nhất với TV1 trước vì TV3 sẽ nhập thành task CVAT mới.
+- Mặc định tool không đẩy dữ liệu; cuối lệnh in sẵn các lệnh `dvc add`/`dvc push`/Git. `--dvc-push` chỉ chạy `dvc add` và `dvc push -r team_storage`; commit, push nhánh và PR vẫn làm tay.
+- Round 0 trên CPU mất khoảng 2,2 giây/ảnh cho hai model ở imgsz 1280 (khoảng 75 phút cho 2.000 ảnh); dùng `--device 0` nếu có GPU. Round N>0 với `--pull` tải toàn bộ pool (khoảng 75.000 ảnh).
+
 ### Thành viên 3 — CVAT và QC
 
 ```powershell
