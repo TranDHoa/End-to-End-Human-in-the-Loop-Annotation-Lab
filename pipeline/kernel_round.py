@@ -21,6 +21,9 @@ Output root:
 
 Round 0 (kernel_config mode=prelabel): nothing is trained yet; TV2's pretrained models
 predict the uploaded seed images -> artifacts/predictions/round_0/ (see run_prelabel).
+The loop's last round (mine=false) trains both models and stops after step 2.
+After the stop (mode=final_test): the best round's YOLO26n on the test split, once
+-> artifacts/final_test/metrics.json (see run_final_test).
 """
 from __future__ import annotations
 
@@ -144,6 +147,10 @@ def run_round(
         input_root, main_dir, n, cfg["main_model"], weights("main"), optional("previous_metrics.json"), cfg))
     step("train_aux", aux_dir / "metrics.json", lambda: train_fn(
         input_root, aux_dir, n, cfg["aux_model"], weights("aux"), optional("previous_metrics_aux.json"), cfg))
+    if not cfg.get("mine", True):  # the loop's last round: nothing to pick for a round that will not run
+        receipt["timings_seconds"] = timings
+        write_json(output_root / "artifacts" / "kernel_round.json", receipt)
+        return receipt
 
     shard_dir = input_root / "pool_shard"
     candidates = hard_cases.read_csv(shard_dir / "candidates.csv")
@@ -224,6 +231,47 @@ def run_prelabel(
     return receipt
 
 
+# ---------------------------------------------------------------- after the stop: the test set, once
+def ultralytics_test(weights: str, test_images: Path, names: list[str], imgsz: int, batch: int,
+                     device: str, work: Path) -> dict[str, Any]:
+    """TV4's metrics (scripts.al_helpers.extract_metrics) for one checkpoint on the test split."""
+    from scripts.al_helpers import extract_metrics, write_dataset_yaml
+    from ultralytics import YOLO
+
+    data_yaml = work / "test_data.yaml"
+    write_dataset_yaml(data_yaml, [test_images], test_images, names)  # train is unused by val
+    results = YOLO(weights).val(data=str(data_yaml), split="val", imgsz=imgsz, batch=batch, device=device,
+                                plots=False, project=str(work / "runs"), name="test", exist_ok=False)
+    return extract_metrics(results, names)
+
+
+def run_final_test(
+    input_root: Path,
+    output_root: Path,
+    cfg: dict[str, Any],
+    test_fn: Callable[..., dict[str, Any]] = ultralytics_test,
+) -> dict[str, Any]:
+    """Input: kernel_config.json (mode=final_test, names), test/images, test/labels,
+    weights/main.pt. Output: artifacts/final_test/metrics.json."""
+    images = input_root / "test" / "images"
+    count = len(list(images.glob("*.jpg")))
+    if count != cfg["images"]:
+        raise FileNotFoundError(f"{count} test images uploaded, kernel_config expects {cfg['images']}")
+    names = cfg["names"]  # from config/classes.json on the machine that built the upload
+    target = output_root / "artifacts" / "final_test"
+    stage = target.with_name(target.name + ".building")
+    stage.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    metrics = test_fn(str(input_root / "weights" / "main.pt"), images, names, cfg["imgsz"], cfg["batch"],
+                      cfg.get("device", "0"), output_root / "work")
+    receipt = {"mode": "final_test", "split": "test", "images": count, "round": cfg["round"],
+               "model": cfg["main_model"], "val_map50_95": cfg.get("val_map50_95"),
+               "seconds": round(time.time() - started, 1), **metrics}
+    write_json(stage / "metrics.json", receipt)
+    stage.rename(target)
+    return receipt
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -235,6 +283,10 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.get("mode") == "prelabel":
         receipt = run_prelabel(args.input, args.output, cfg)
         print(json.dumps({"round": receipt["round"], "mode": "prelabel", "timings": receipt["timings_seconds"]}))
+        return 0
+    if cfg.get("mode") == "final_test":
+        receipt = run_final_test(args.input, args.output, cfg)
+        print(json.dumps({k: receipt[k] for k in ("round", "images", "map50", "map50_95")}))
         return 0
     receipt = run_round(args.input, args.output, cfg)
     print(json.dumps({"round": receipt["round"], "mining": receipt.get("mining"),

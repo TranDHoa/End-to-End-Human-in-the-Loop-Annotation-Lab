@@ -23,6 +23,14 @@ training:                  # TV4 on Kaggle, both models every round
   epochs_next: 10          # later rounds continue from the previous round's checkpoint
   imgsz: 640
 
+stop:                      # pipeline/stopping.py; checked after every round is trained
+  max_rounds: 5            # rounds 0..4 at most; the last one trains but picks no next round
+  min_gain: 0.005          # YOLO26n val mAP50-95 gain that still counts as progress
+  patience: 2              # stop when that many rounds in a row each gained less than min_gain
+  target_map50_95: null    # e.g. 0.35: stop as soon as val mAP50-95 reaches it; null = off
+  # also stops when fewer unlabeled pool images are left than selection.budget.
+  # Then the best val round's YOLO26n is scored on the test split, once (artifacts/final_test/).
+
 automation:                # pipeline/run_pipeline.py
   prelabel_device: cpu     # models run on Kaggle (round 0 too); only used with TV2's --run-models
   auto_export: false       # false = the lead approves each export: run_pipeline.py approve --round N

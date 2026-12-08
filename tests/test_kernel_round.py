@@ -97,6 +97,39 @@ class KernelRoundTest(unittest.TestCase):
             self.assertTrue((out / "artifacts" / "models" / "round_2_aux" / "best.pt").is_file())
             self.assertTrue((out / "artifacts" / "hardcases" / "round_3" / "selected_images.csv").is_file())
 
+    def test_last_round_trains_both_and_mines_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            inp, out = Path(tmp) / "in", Path(tmp) / "out"
+            cfg = {**make_input(inp, round_number=4), "mine": False}
+            fakes = Fakes()
+            K.run_round(inp, out, cfg, fakes.train, fakes.predict)
+            self.assertEqual((len(fakes.trained), fakes.predicted), (2, []))
+            self.assertFalse((out / "artifacts" / "hardcases").exists())
+            self.assertTrue((out / "artifacts" / "kernel_round.json").is_file())
+
+    def test_final_test_scores_the_uploaded_model_on_the_test_split(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            inp, out = Path(tmp) / "in", Path(tmp) / "out"
+            (inp / "test" / "images").mkdir(parents=True)
+            for i in range(3):
+                (inp / "test" / "images" / f"t{i}.jpg").write_bytes(b"")
+            cfg = {"mode": "final_test", "round": 2, "main_model": "yolo26n", "images": 3, "names": ["car"],
+                   "imgsz": 64, "batch": 2, "device": "cpu", "val_map50_95": 0.3}
+            seen = []
+
+            def fake_test(weights, images, names, imgsz, batch, device, work):
+                seen.append((Path(weights).as_posix().split("/")[-2:], images.name, names))
+                return {"map50": 0.5, "map50_95": 0.28}
+
+            receipt = K.run_final_test(inp, out, cfg, fake_test)
+            self.assertEqual(seen, [(["weights", "main.pt"], "images", ["car"])])
+            saved = json.loads((out / "artifacts" / "final_test" / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual((saved["split"], saved["round"], saved["map50_95"], saved["val_map50_95"]),
+                             ("test", 2, 0.28, 0.3))
+            self.assertEqual(receipt["images"], 3)
+            with self.assertRaisesRegex(FileNotFoundError, "expects 4"):
+                K.run_final_test(inp, Path(tmp) / "out2", {**cfg, "images": 4}, fake_test)
+
     def test_resume_skips_finished_steps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             inp, out = Path(tmp) / "in", Path(tmp) / "out"

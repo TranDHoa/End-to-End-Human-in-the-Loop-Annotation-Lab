@@ -133,6 +133,46 @@ class KaggleRoundTest(unittest.TestCase):
         with patch("sys.stderr"), self.assertRaises(SystemExit):
             R.parse_args(["--round", "1", "--prelabel-round0", "--kaggle-dataset", "a/b", "--kaggle-kernel", "a/c"])
 
+    def test_final_test_upload_has_test_split_model_and_metric_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            data, model, stage = tmp / "dataset", tmp / "models" / "round_2", tmp / "stage"
+            for sub, ext in (("images", "jpg"), ("labels", "txt")):
+                (data / "test" / sub).mkdir(parents=True)
+                for i in range(3):
+                    (data / "test" / sub / f"t{i}.{ext}").write_text("x")
+            model.mkdir(parents=True)
+            (model / "best.pt").write_bytes(b"w")
+            (model / "metrics.json").write_text('{"map50_95": 0.3}')
+            stage.mkdir()
+            cfg = R.load_config()
+            kcfg = R.build_final_test_upload(stage, "me/data", data, PROJECT / "config" / "classes.json", model, 2, cfg)
+            self.assertEqual((kcfg["mode"], kcfg["round"], kcfg["images"], kcfg["val_map50_95"]),
+                             ("final_test", 2, 3, 0.3))
+            self.assertEqual(len(kcfg["names"]), 6)
+            self.assertTrue((stage / "weights" / "main.pt").is_file())
+            self.assertEqual(len(list((stage / "test" / "labels").iterdir())), 3)
+            for relative in R.FINAL_TEST_CODE + R.PIPELINE_CODE:
+                self.assertTrue((stage / "training_code" / relative).is_file(), relative)
+            self.assertFalse((stage / "pool_shard").exists())
+
+            (data / "test" / "labels" / "t1.txt").unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "no label file"):
+                R.build_final_test_upload(tmp / "stage2", "me/data", data, PROJECT / "config" / "classes.json",
+                                          model, 2, cfg)
+
+    def test_last_round_installs_no_hardcases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            out = tmp / "download" / "artifacts"
+            for name in ("round_4", "round_4_aux"):
+                (out / "models" / name).mkdir(parents=True)
+                for f in HANDOFF_FILES:
+                    (out / "models" / name / f).write_text(name)
+            installed = R.install_outputs(tmp / "download", 4, tmp / "project", mine=False)
+            self.assertEqual(set(installed), {"main", "aux"})
+            self.assertFalse((tmp / "project" / "artifacts" / "hardcases").exists())
+
     def test_outputs_install_through_staging(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

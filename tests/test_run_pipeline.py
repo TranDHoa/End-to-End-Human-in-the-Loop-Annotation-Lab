@@ -16,12 +16,16 @@ from pipeline import run_pipeline as P  # noqa: E402
 
 
 class FakeSteps:
-    def __init__(self, qc_ready_after: int = 0, fail: str = "") -> None:
+    def __init__(self, qc_ready_after: int = 0, fail: str = "", maps: list[float] | None = None,
+                 pool: int = 10**6) -> None:
         self.calls: list[tuple[str, int]] = []
         self.saved: list[tuple[list[str], str, str | None]] = []
         self.qc_polls = 0
         self.qc_ready_after = qc_ready_after
         self.fail = fail
+        self.maps = maps or [0.1 * (i + 1) for i in range(100)]  # keeps improving
+        self.pool = pool
+        self.final_flags: list[bool] = []
 
     def _step(self, name: str, n: int, **info):
         self.calls.append((name, n))
@@ -41,7 +45,12 @@ class FakeSteps:
 
     def export(self, n): return self._step("export", n)
     def release(self, n): return self._step("release", n, tag=f"al-round-{n:02d}")
-    def kaggle(self, n): return self._step("kaggle", n)
+    def kaggle(self, n, final=False):
+        self.final_flags.append(final)
+        return self._step("kaggle", n, map50_95=self.maps[n])
+
+    def final_test(self, best): return self._step("final_test", best, test_map50_95=0.42, tag="al-final")
+    def pool_left(self): return self.pool
 
     def save(self, outputs, extra, message, tag=None):
         self.saved.append((outputs, message, tag))
@@ -90,6 +99,37 @@ class LoopTest(unittest.TestCase):
     def test_a_loop_that_never_waits_is_stopped(self) -> None:
         with self.assertRaisesRegex(P.PipelineError, "without waiting"):
             P.advance(P.new_state(), FakeSteps(), {"automation": {"auto_export": True}}, self.dir, max_steps=20)
+
+    def auto(self, **stop) -> dict:
+        return {"automation": {"auto_export": True}, "selection": {"budget": 100}, "stop": stop}
+
+    def test_max_rounds_ends_the_loop_with_one_test_run_on_the_best_round(self) -> None:
+        steps = FakeSteps(maps=[0.10, 0.30, 0.25])
+        state = P.advance(P.new_state(), steps, self.auto(max_rounds=3), self.dir)
+        self.assertEqual(steps.final_flags, [False, False, True])  # round 2 picks no round 3
+        self.assertEqual([c for c in steps.calls if c[0] == "final_test"], [("final_test", 1)])  # best val
+        self.assertNotIn(("prelabel", 3), steps.calls)
+        self.assertEqual(state["stage"], "finished")
+        self.assertIn("max: 3 rounds", state["waiting"]["reason"])
+        self.assertEqual((state["stop"]["best_round"], state["stop"]["test_map50_95"]), (1, 0.42))
+        self.assertIn((["final_test_1.dvc"], "pipeline: round 2 final_test", "al-final"), steps.saved)
+
+        again = P.advance(P.read_state(self.dir), steps, self.auto(max_rounds=3), self.dir)  # stays finished
+        self.assertEqual((again["stage"], len(steps.calls)), ("finished", 19))
+
+    def test_plateau_stops_after_patience_rounds_without_gain(self) -> None:
+        steps = FakeSteps(maps=[0.10, 0.20, 0.203, 0.204, 0.5])
+        state = P.advance(P.new_state(), steps, self.auto(max_rounds=10, patience=2, min_gain=0.005), self.dir)
+        self.assertEqual(state["stop"]["round"], 3)
+        self.assertIn("plateau", state["stop"]["reason"])
+        self.assertEqual(state["stop"]["best_round"], 3)
+        self.assertEqual(steps.final_flags, [False] * 4)  # only known after training
+
+    def test_a_pool_too_small_for_a_round_is_the_last_round(self) -> None:
+        steps = FakeSteps(pool=99)
+        state = P.advance(P.new_state(), steps, self.auto(max_rounds=10), self.dir)
+        self.assertEqual((state["stop"]["round"], steps.final_flags), (0, [True]))
+        self.assertIn("pool: 99", state["stop"]["reason"])
 
     def test_failed_step_is_recorded_and_retried_without_redoing_earlier_work(self) -> None:
         steps = FakeSteps(fail="cvat_import")
