@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import subprocess
 import sys
 import tempfile
@@ -160,6 +161,55 @@ class KaggleRoundTest(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "no label file"):
                 R.build_final_test_upload(tmp / "stage2", "me/data", data, PROJECT / "config" / "classes.json",
                                           model, 2, cfg)
+
+    @staticmethod
+    def packages(models: Path, maps: dict[int, float], aux_maps: dict[int, float] | None = None) -> None:
+        for suffix, values in (("", maps), ("_aux", aux_maps or maps)):
+            for r, value in values.items():
+                (models / f"round_{r}{suffix}").mkdir(parents=True)
+                (models / f"round_{r}{suffix}" / "best.pt").write_text(f"{r}{suffix}")
+                (models / f"round_{r}{suffix}" / "metrics.json").write_text(json.dumps({"map50_95": value}))
+
+    def test_next_round_starts_from_the_best_val_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp)
+            self.packages(models, {0: 0.1, 1: 0.3, 2: 0.25, 3: 0.27}, {0: 0.1, 1: 0.2, 2: 0.2, 3: 0.4})
+            cfg = {"training": {"init_from": "best"}}
+            self.assertEqual(R.start_weights(4, models, cfg), {"main": 1, "aux": 3})  # each model its own best
+            self.assertEqual(R.start_weights(3, models, cfg), {"main": 1, "aux": 2})  # tie -> later round
+            self.assertEqual(R.start_weights(4, models, {"training": {"init_from": "previous"}}),
+                             {"main": 3, "aux": 3})
+            with self.assertRaisesRegex(ValueError, "init_from"):
+                R.start_weights(4, models, {"training": {"init_from": "last"}})
+            stage = models / "stage"
+            stage.mkdir()
+            R.add_start_weights(stage, 4, models, cfg)
+            self.assertEqual((stage / "weights" / "main.pt").read_text(), "1")
+            self.assertEqual((stage / "weights" / "aux.pt").read_text(), "3_aux")
+
+    def test_mine_only_uploads_the_trained_round_and_the_next_shard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            manifest = tmp / "dataset" / "metadata" / "data_manifest.csv"
+            manifest.parent.mkdir(parents=True)
+            write_manifest(manifest, 40)
+            (tmp / "dataset" / "pool" / "images").mkdir(parents=True)
+            for i in range(40):
+                (tmp / "dataset" / "pool" / "images" / f"{i:04d}.jpg").write_bytes(b"")
+            models = tmp / "models"
+            self.packages(models, {0: 0.2, 1: 0.1, 2: 0.15})
+            cfg = R.load_config()
+            cfg["pool"]["shard_size"] = 20
+            stage = tmp / "stage"
+            stage.mkdir()
+            kcfg = R.build_mine_upload(stage, 2, "me/data", tmp / "dataset", manifest, cfg, models,
+                                       tmp / "shards.csv")
+            self.assertTrue(kcfg["trained"] and kcfg["mine"])
+            self.assertEqual((stage / "trained" / "main" / "best.pt").read_text(), "2")
+            self.assertEqual((stage / "weights" / "main.pt").read_text(), "0")  # what round 2 started from
+            self.assertEqual(kcfg["start_from_round"], {"main": 0, "aux": 0})
+            self.assertEqual(len(list((stage / "pool_shard" / "images").iterdir())), 20)
+            self.assertFalse((stage / "round_0").exists())  # no training data: nothing is trained
 
     def test_last_round_installs_no_hardcases(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -21,7 +21,9 @@ Output root:
 
 Round 0 (kernel_config mode=prelabel): nothing is trained yet; TV2's pretrained models
 predict the uploaded seed images -> artifacts/predictions/round_0/ (see run_prelabel).
-The loop's last round (mine=false) trains both models and stops after step 2.
+The loop's last round (mine=false) trains both models and stops after step 2. When the
+loop is continued after it (trained=true), trained/main and trained/aux are round N's
+packages: steps 1-2 are skipped and only round N+1 is picked.
 After the stop (mode=final_test): the best round's YOLO26n on the test split, once
 -> artifacts/final_test/metrics.json (see run_final_test).
 """
@@ -143,6 +145,12 @@ def run_round(
     weights = lambda key: str(input_root / cfg["weights"][key]) if cfg["weights"][key].endswith(".pt") \
         and (input_root / cfg["weights"][key]).is_file() else cfg["weights"][key]
 
+    if cfg.get("trained"):  # round N was trained earlier (the loop was continued): only pick round N+1
+        import shutil
+
+        for key, target in (("main", main_dir), ("aux", aux_dir)):
+            if not target.exists():
+                shutil.copytree(input_root / "trained" / key, target)
     step("train_main", main_dir / "metrics.json", lambda: train_fn(
         input_root, main_dir, n, cfg["main_model"], weights("main"), optional("previous_metrics.json"), cfg))
     step("train_aux", aux_dir / "metrics.json", lambda: train_fn(

@@ -20,7 +20,9 @@ training:                  # TV4 on Kaggle, both models every round
   main_model: yolo26n      # the project's model; metrics and reports are about this one
   aux_model: rtdetr_l      # second opinion for disagreement only
   epochs_first: 20         # round 0 (from pretrained weights)
-  epochs_next: 10          # later rounds continue from the previous round's checkpoint
+  epochs_next: 10          # later rounds start from an earlier checkpoint (init_from)
+  init_from: best          # best = checkpoint with the best val mAP50-95 so far; previous = round N-1
+                           # either way round N trains on every released round 0..N
   imgsz: 640
 
 stop:                      # pipeline/stopping.py; checked after every round is trained

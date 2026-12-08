@@ -23,6 +23,10 @@ max rounds, val mAP plateau, target mAP, or the pool running out. Then
   python pipeline/run_pipeline.py run                 # go as far as possible, then stop at a wait
   python pipeline/run_pipeline.py watch --interval 60 # keep going; picks up QC progress by itself
   python pipeline/run_pipeline.py approve --round N   # the lead allows the export of round N
+  python pipeline/run_pipeline.py continue            # after `finished`: go on (raise stop.max_rounds first)
+
+Each round trains on every released round 0..N; it starts from the checkpoint with the best
+val mAP50-95 so far (training.init_from: best) or from round N-1 (previous).
 
 After each step the outputs are `dvc add`-ed, optionally `dvc push`-ed (automation.dvc_push)
 and their pointers committed on the current branch (automation.git_commit). Nothing is pushed
@@ -51,6 +55,7 @@ CONFIG = ROOT / "pipeline" / "config.yaml"
 STATE_DIR = ROOT / "artifacts" / "pipeline"
 STAGES = ("prelabel", "cvat_import", "review_qc", "export", "release", "kaggle")
 END_STAGES = ("final_test", "finished")  # after the stop rule fired; no new round starts
+RESUME_STAGES = ("mine_more",)  # `continue` after a last round that picked nothing: pick round N+1
 DVC_REMOTE = "team_storage"
 
 
@@ -76,7 +81,7 @@ def read_state(state_dir: Path) -> dict[str, Any]:
     if not path.is_file():
         return new_state()
     state = json.loads(path.read_text(encoding="utf-8"))
-    if state.get("stage") not in STAGES + END_STAGES:
+    if state.get("stage") not in STAGES + END_STAGES + RESUME_STAGES:
         raise PipelineError(f"{path}: unknown stage {state.get('stage')!r}")
     runtime = state_dir / ".runtime.json"
     state.update(json.loads(runtime.read_text(encoding="utf-8")) if runtime.is_file() else {})
@@ -129,12 +134,15 @@ def advance(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_di
             if stage == "finished":
                 stop = state["stop"]
                 raise Waiting(f"the loop has finished after round {stop['round']} ({stop['reason']}); "
-                              f"best round {stop['best_round']}, test mAP50-95 {stop.get('test_map50_95')}")
+                              f"best round {stop['best_round']}, test mAP50-95 {stop.get('test_map50_95')}. "
+                              "To go on: raise stop.max_rounds, then python pipeline/run_pipeline.py continue")
             if stage == "export" and not (auto.get("auto_export") or n in state["approved_exports"]):
                 raise Waiting(f"round {n} passed QC; the lead approves the export: "
                               f"python pipeline/run_pipeline.py approve --round {n}")
             if stage == "final_test":
-                info = steps.final_test(state["stop"]["best_round"]) or {}
+                info = steps.final_test(state["stop"]["best_round"], len(state.get("test_runs", [])) + 1) or {}
+            elif stage == "mine_more":
+                info = steps.mine_only(n) or {}
             elif stage == "kaggle":
                 info = steps.kaggle(n, final=bool(stopping.last_round_known(n, cfg, steps.pool_left()))) or {}
             else:
@@ -155,6 +163,11 @@ def advance(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_di
         if stage == "final_test":
             state["stage"] = "finished"
             state["stop"]["test_map50_95"] = info.get("test_map50_95")
+            state.setdefault("test_runs", []).append(
+                {"run": len(state["test_runs"]) + 1, "after_round": n, "best_round": state["stop"]["best_round"],
+                 "test_map50_95": info.get("test_map50_95"), "at": now()})
+        elif stage == "mine_more":
+            state["round"], state["stage"] = n + 1, STAGES[0]
         elif stage == "kaggle":
             maps = stopping.round_maps(state["history"])
             reason = stopping.stop_reason(n, maps, cfg, steps.pool_left())
@@ -169,6 +182,26 @@ def advance(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_di
         path = write_state(state_dir, state)
         steps.save(outputs, [path], f"pipeline: round {n} {stage}", tag)
     raise PipelineError(f"Stopped after {max_steps} steps without waiting; check the state")
+
+
+def reopen(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any]) -> dict[str, Any]:
+    """`continue`: a finished loop goes on with round N+1. Allowed once the stop rule no longer
+    ends it after round N (raise stop.max_rounds); a plateau or target stop is the lead's call.
+    The test result stays in test_runs; the next stop scores the test split again (run K+1)."""
+    if state["stage"] != "finished":
+        raise PipelineError(f"continue is for a finished loop; this one is at round {state['round']} {state['stage']}")
+    n = state["round"]
+    known = stopping.last_round_known(n, cfg, steps.pool_left())
+    if known:
+        raise PipelineError(f"the stop rule still ends the loop after round {n} ({known}); "
+                            "raise stop.max_rounds in pipeline/config.yaml first")
+    state.setdefault("stops", []).append(state.pop("stop"))
+    if steps.mined(n + 1):  # the stop came after round N+1 was already picked (plateau, target)
+        state["round"], state["stage"] = n + 1, STAGES[0]
+    else:
+        state["stage"] = "mine_more"
+    state["history"].append({"round": n, "stage": "continue", "at": now()})
+    return state
 
 
 def now() -> str:
@@ -368,26 +401,45 @@ class Steps:
         return {"outputs": outputs, "map50_95": metrics.get("map50_95"), "next_round_images": report["selected"],
                 "unseen_disagreement": report["unseen_data"]["images_where_models_disagree"]}
 
-    def final_test(self, best: int) -> dict[str, Any]:
-        """The test split, used exactly once: the best val round's YOLO26n, on Kaggle."""
-        rel = "artifacts/final_test"
+    def mined(self, n: int) -> bool:
+        return (self.root / "artifacts" / "hardcases" / f"round_{n}" / "selected_images.csv").is_file()
+
+    def mine_only(self, n: int) -> dict[str, Any]:
+        """After `continue`: round N is trained but picked nothing; pick round N+1 on Kaggle."""
+        rel = f"artifacts/hardcases/round_{n + 1}"
+        if not self.mined(n + 1):
+            dataset, kernel = self.kaggle_refs(n, "--mine-only")
+            self.python("-m", "pipeline.kaggle_round", "--round", str(n), "--mine-only",
+                        "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
+        report = json.loads((self.root / rel / "mining_report.json").read_text(encoding="utf-8"))
+        return {"outputs": self.dvc_add(rel, "artifacts/pool_shards"), "next_round_images": report["selected"]}
+
+    def final_test(self, best: int, run: int = 1) -> dict[str, Any]:
+        """The test split, once per stop: the best val round's YOLO26n, on Kaggle
+        -> artifacts/final_test/run_K (K counts how often the test split has been used)."""
+        rel = f"artifacts/final_test/run_{run}"
         if not (self.root / rel / "metrics.json").is_file():
             if not (self.root / "dataset" / "test" / "labels").is_dir():
                 self.python("-m", "dvc", "pull", "-r", "base_storage", "dataset/test.dvc", "-j", "2")
             dataset, kernel = self.kaggle_refs(best, "--final-test")
-            self.python("-m", "pipeline.kaggle_round", "--round", str(best), "--final-test",
+            self.python("-m", "pipeline.kaggle_round", "--round", str(best), "--final-test", "--test-run", str(run),
                         "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
         metrics = json.loads((self.root / rel / "metrics.json").read_text(encoding="utf-8"))
         if metrics.get("round") != best:
             raise PipelineError(f"{rel} is for round {metrics.get('round')}, the loop chose round {best}")
-        return {"outputs": self.dvc_add(rel), "best_round": best, "test_map50_95": metrics["map50_95"],
-                "test_map50": metrics["map50"], "test_images": metrics["images"],
-                "tag": "al-final"}
+        return {"outputs": self.dvc_add(rel), "best_round": best, "test_run": run,
+                "test_map50_95": metrics["map50_95"], "test_map50": metrics["map50"],
+                "test_images": metrics["images"], "tag": "al-final" if run == 1 else f"al-final-{run}"}
 
 
 # ---------------------------------------------------------------- main
 def show(state: dict[str, Any], cfg: dict[str, Any] | None = None) -> None:
     print(f"Round {state['round']}, stage: {state['stage']}  ({' -> '.join(STAGES)})")
+    runs = state.get("test_runs", [])
+    if runs:
+        print(f"Test split used {len(runs)} time(s): " + "; ".join(
+            f"run {r['run']} round {r['best_round']} mAP50-95 {r['test_map50_95']}" for r in runs)
+              + (" (report every run; choosing among them by test score overfits test)" if len(runs) > 1 else ""))
     if state.get("stop"):
         stop = state["stop"]
         print(f"Stopped after round {stop['round']}: {stop['reason']}. Best round {stop['best_round']}; "
@@ -422,6 +474,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="Keep an existing complete artifacts/prelabel/round_N")
     approve = sub.add_parser("approve", help="The lead allows the export of a round after QC")
     approve.add_argument("--round", type=int, required=True)
+    sub.add_parser("continue", help="A finished loop goes on (raise stop.max_rounds first)")
     parser.add_argument("--config", type=Path, default=CONFIG)
     args = parser.parse_args(argv)
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
@@ -439,6 +492,12 @@ def main(argv: list[str] | None = None) -> int:
                 state["approved_exports"].append(args.round)
             write_state(STATE_DIR, state)
             print(f"Export of round {args.round} approved.")
+            state = advance(state, steps, cfg, STATE_DIR)
+        elif args.command == "continue":
+            state = reopen(state, steps, cfg)
+            path = write_state(STATE_DIR, state)
+            steps.save([], [path], f"pipeline: continue after round {state['history'][-1]['round']}")
+            print(f"Loop reopened at round {state['round']} {state['stage']}.")
             state = advance(state, steps, cfg, STATE_DIR)
         elif args.command == "run":
             state = advance(state, steps, cfg, STATE_DIR)

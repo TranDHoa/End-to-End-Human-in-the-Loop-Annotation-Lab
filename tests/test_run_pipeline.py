@@ -49,8 +49,15 @@ class FakeSteps:
         self.final_flags.append(final)
         return self._step("kaggle", n, map50_95=self.maps[n])
 
-    def final_test(self, best): return self._step("final_test", best, test_map50_95=0.42, tag="al-final")
+    def final_test(self, best, run=1):
+        return self._step("final_test", best, test_map50_95=0.42 + run / 100, tag=f"al-final-{run}")
+
+    def mine_only(self, n): return self._step("mine_only", n)
     def pool_left(self): return self.pool
+
+    def mined(self, n):  # a round was picked unless its kaggle stage ran with final=True
+        kaggle_rounds = [c[1] for c in self.calls if c[0] == "kaggle"]
+        return n - 1 in kaggle_rounds and not self.final_flags[kaggle_rounds.index(n - 1)]
 
     def save(self, outputs, extra, message, tag=None):
         self.saved.append((outputs, message, tag))
@@ -111,8 +118,9 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn(("prelabel", 3), steps.calls)
         self.assertEqual(state["stage"], "finished")
         self.assertIn("max: 3 rounds", state["waiting"]["reason"])
-        self.assertEqual((state["stop"]["best_round"], state["stop"]["test_map50_95"]), (1, 0.42))
-        self.assertIn((["final_test_1.dvc"], "pipeline: round 2 final_test", "al-final"), steps.saved)
+        self.assertEqual((state["stop"]["best_round"], state["stop"]["test_map50_95"]), (1, 0.43))
+        self.assertIn((["final_test_1.dvc"], "pipeline: round 2 final_test", "al-final-1"), steps.saved)
+        self.assertEqual([r["run"] for r in state["test_runs"]], [1])
 
         again = P.advance(P.read_state(self.dir), steps, self.auto(max_rounds=3), self.dir)  # stays finished
         self.assertEqual((again["stage"], len(steps.calls)), ("finished", 19))
@@ -124,6 +132,32 @@ class LoopTest(unittest.TestCase):
         self.assertIn("plateau", state["stop"]["reason"])
         self.assertEqual(state["stop"]["best_round"], 3)
         self.assertEqual(steps.final_flags, [False] * 4)  # only known after training
+
+    def test_continue_after_max_rounds_picks_the_next_round_then_tests_again(self) -> None:
+        steps = FakeSteps(maps=[0.10, 0.30, 0.25, 0.28, 0.35])
+        state = P.advance(P.new_state(), steps, self.auto(max_rounds=3), self.dir)
+        with self.assertRaisesRegex(P.PipelineError, "raise stop.max_rounds"):
+            P.reopen(state, steps, self.auto(max_rounds=3))
+
+        state = P.reopen(state, steps, self.auto(max_rounds=5))
+        self.assertEqual((state["round"], state["stage"]), (2, "mine_more"))  # round 2 picked nothing
+        state = P.advance(state, steps, self.auto(max_rounds=5), self.dir)
+        after = steps.calls[steps.calls.index(("final_test", 1)) + 1:]
+        self.assertEqual(after[:2], [("mine_only", 2), ("prelabel", 3)])
+        self.assertEqual(after[-1], ("final_test", 4))  # the best val round of all five
+        self.assertEqual(state["stage"], "finished")
+        self.assertEqual([(r["run"], r["best_round"]) for r in state["test_runs"]], [(1, 1), (2, 4)])
+        self.assertEqual([s["round"] for s in state["stops"]], [2])
+        with self.assertRaisesRegex(P.PipelineError, "finished loop"):
+            P.reopen({**state, "stage": "review_qc"}, steps, self.auto(max_rounds=9))
+
+    def test_continue_after_a_plateau_goes_straight_to_the_picked_round(self) -> None:
+        steps = FakeSteps(maps=[0.10, 0.20, 0.201, 0.202, 0.4])
+        cfg = self.auto(max_rounds=10, patience=2)
+        state = P.advance(P.new_state(), steps, cfg, self.dir)
+        self.assertIn("plateau", state["stop"]["reason"])
+        state = P.reopen(state, steps, cfg)  # the lead overrules a plateau
+        self.assertEqual((state["round"], state["stage"]), (4, "prelabel"))
 
     def test_a_pool_too_small_for_a_round_is_the_last_round(self) -> None:
         steps = FakeSteps(pool=99)

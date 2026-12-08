@@ -107,6 +107,20 @@ class KernelRoundTest(unittest.TestCase):
             self.assertFalse((out / "artifacts" / "hardcases").exists())
             self.assertTrue((out / "artifacts" / "kernel_round.json").is_file())
 
+    def test_continued_round_uses_the_uploaded_packages_and_only_mines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            inp, out = Path(tmp) / "in", Path(tmp) / "out"
+            cfg = {**make_input(inp, round_number=4), "trained": True}
+            for key in ("main", "aux"):
+                (inp / "trained" / key).mkdir(parents=True)
+                (inp / "trained" / key / "best.pt").write_bytes(key.encode())
+                (inp / "trained" / key / "metrics.json").write_text("{}", encoding="utf-8")
+            fakes = Fakes()
+            K.run_round(inp, out, cfg, fakes.train, fakes.predict)
+            self.assertEqual(fakes.trained, [])
+            self.assertEqual([p[1] for p in fakes.predicted], ["yolo", "rtdetr", "yolo"])
+            self.assertTrue((out / "artifacts" / "hardcases" / "round_5" / "selected_images.csv").is_file())
+
     def test_final_test_scores_the_uploaded_model_on_the_test_split(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             inp, out = Path(tmp) / "in", Path(tmp) / "out"

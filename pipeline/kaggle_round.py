@@ -80,7 +80,7 @@ def next_shard(round_number: int, shard_rows: list[dict[str, str]]) -> int:
 def kernel_config(round_number: int, cfg: dict[str, Any], has_previous: bool) -> dict[str, Any]:
     t = cfg["training"]
     main, aux = t["main_model"], t["aux_model"]
-    if has_previous:  # continue from the previous round; its YOLO26n is also the "old model"
+    if has_previous:  # start from an earlier checkpoint (training.init_from); its YOLO26n is the "old model"
         weights = {"main": "weights/main.pt", "aux": "weights/aux.pt", "old": "weights/main.pt"}
     else:
         weights = {"main": PRETRAINED[main], "aux": PRETRAINED[aux], "old": PRETRAINED[main]}
@@ -95,6 +95,7 @@ def kernel_config(round_number: int, cfg: dict[str, Any], has_previous: bool) ->
 
 
 def previous_models(round_number: int, models_root: Path) -> tuple[Path, Path] | None:
+    """Round N-1's two packages: their metrics are what TV4 reports round N's change against."""
     if round_number == 0:
         return None
     main, aux = models_root / f"round_{round_number - 1}", models_root / f"round_{round_number - 1}_aux"
@@ -102,6 +103,42 @@ def previous_models(round_number: int, models_root: Path) -> tuple[Path, Path] |
     if missing:
         raise FileNotFoundError(f"Round {round_number} continues from round {round_number - 1}; missing {missing}")
     return main, aux
+
+
+INIT_FROM = ("best", "previous")
+
+
+def start_round(round_number: int, models_root: Path, suffix: str, init_from: str) -> int:
+    """Which earlier round's checkpoint round N starts from: the one with the best val
+    mAP50-95 so far ("best", later round on a tie), or round N-1 ("previous"). Round N
+    still trains on every released round 0..N; only the starting weights change."""
+    if init_from not in INIT_FROM:
+        raise ValueError(f"training.init_from must be one of {INIT_FROM}, got {init_from!r}")
+    if init_from == "previous":
+        return round_number - 1
+    from pipeline.stopping import best_round  # noqa: PLC0415
+
+    maps = {}
+    for r in range(round_number):
+        package = models_root / f"round_{r}{suffix}"
+        if not (package / "metrics.json").is_file() or not (package / "best.pt").is_file():
+            raise FileNotFoundError(f"{package} is missing best.pt or metrics.json (init_from: best reads every round)")
+        maps[r] = float(json.loads((package / "metrics.json").read_text(encoding="utf-8"))["map50_95"])
+    return best_round(maps)
+
+
+def start_weights(round_number: int, models_root: Path, cfg: dict[str, Any]) -> dict[str, int]:
+    init_from = cfg["training"].get("init_from", "best")
+    return {"main": start_round(round_number, models_root, "", init_from),
+            "aux": start_round(round_number, models_root, "_aux", init_from)}
+
+
+def add_start_weights(stage: Path, round_number: int, models_root: Path, cfg: dict[str, Any]) -> dict[str, int]:
+    start = start_weights(round_number, models_root, cfg)
+    (stage / "weights").mkdir()
+    shutil.copy2(models_root / f"round_{start['main']}" / "best.pt", stage / "weights" / "main.pt")
+    shutil.copy2(models_root / f"round_{start['aux']}_aux" / "best.pt", stage / "weights" / "aux.pt")
+    return start
 
 
 def add_shard(stage: Path, dataset_root: Path, manifest: Path, candidates: list[dict[str, str]]) -> None:
@@ -147,15 +184,41 @@ def build_upload(stage: Path, round_number: int, dataset_ref: str, dataset_root:
         if not candidates:
             raise ValueError(f"Shard {shard} has no unlabeled pool images left")
         add_shard(stage, dataset_root, manifest, candidates)
+    start = None
     if previous:
-        (stage / "weights").mkdir()
-        shutil.copy2(previous[0] / "best.pt", stage / "weights" / "main.pt")
-        shutil.copy2(previous[1] / "best.pt", stage / "weights" / "aux.pt")
+        start = add_start_weights(stage, round_number, models_root, cfg)
         shutil.copy2(previous[1] / "metrics.json", stage / "previous_metrics_aux.json")
     add_code(stage)
     kcfg = kernel_config(round_number, cfg, previous is not None)
-    kcfg["shard"], kcfg["mine"] = shard, mine
+    kcfg["shard"], kcfg["mine"], kcfg["start_from_round"] = shard, mine, start
     (stage / "kernel_config.json").write_text(json.dumps(kcfg, indent=2) + "\n", encoding="utf-8")
+    return kcfg
+
+
+def build_mine_upload(stage: Path, round_number: int, dataset_ref: str, dataset_root: Path, manifest: Path,
+                      cfg: dict[str, Any], models_root: Path, shards_path: Path = SHARDS) -> dict[str, Any]:
+    """Round N is already trained (it was the last round, then the loop was continued): upload
+    its two packages and the next shard, and only pick round N+1 on Kaggle."""
+    packages = {"main": models_root / f"round_{round_number}", "aux": models_root / f"round_{round_number}_aux"}
+    for key, package in packages.items():
+        if not all((package / f).is_file() for f in ("best.pt", "metrics.json")):
+            raise FileNotFoundError(f"{package} needs best.pt and metrics.json to pick round {round_number + 1}")
+        target = stage / "trained" / key
+        target.mkdir(parents=True)
+        for f in ("best.pt", "metrics.json"):
+            shutil.copy2(package / f, target / f)
+    shard = next_shard(round_number, ensure_shards(manifest, cfg, shards_path))
+    candidates = hard_cases.shard_candidates(shards_path, shard, manifest)
+    if not candidates:
+        raise ValueError(f"Shard {shard} has no unlabeled pool images left")
+    add_shard(stage, dataset_root, manifest, candidates)
+    start = add_start_weights(stage, round_number, models_root, cfg) if round_number else None
+    add_code(stage)
+    kcfg = kernel_config(round_number, cfg, round_number > 0)
+    kcfg.update(shard=shard, mine=True, trained=True, start_from_round=start)
+    (stage / "kernel_config.json").write_text(json.dumps(kcfg, indent=2) + "\n", encoding="utf-8")
+    (stage / "dataset-metadata.json").write_text(json.dumps({"id": dataset_ref}, indent=2) + "\n",
+                                                 encoding="utf-8")
     return kcfg
 
 
@@ -330,10 +393,15 @@ def build_final_test_upload(stage: Path, dataset_ref: str, dataset_root: Path, c
     return kcfg
 
 
+def final_test_dir(project: Path, run: int) -> Path:
+    """artifacts/final_test/run_K: every use of the test split is kept and counted."""
+    return project / "artifacts" / "final_test" / f"run_{run}"
+
+
 def install_final_test(download_root: Path, target: Path) -> None:
-    found = [p.parent for p in download_root.rglob("metrics.json") if p.parent.name == target.name]
+    found = [p.parent for p in download_root.rglob("metrics.json") if p.parent.name == "final_test"]
     if len(found) != 1:
-        raise FileNotFoundError(f"Expected one {target.name}/metrics.json in {download_root}, found {len(found)}")
+        raise FileNotFoundError(f"Expected one final_test/metrics.json in {download_root}, found {len(found)}")
     if target.exists():
         raise FileExistsError(f"{target} already exists; move it before installing a new run")
     stage = target.with_name(target.name + ".building")
@@ -341,6 +409,12 @@ def install_final_test(download_root: Path, target: Path) -> None:
         shutil.rmtree(stage)
     shutil.copytree(found[0], stage)
     stage.rename(target)
+
+
+def install_mined(download_root: Path, round_number: int, project: Path = PROJECT_ROOT) -> Path:
+    target = project / "artifacts" / "hardcases" / f"round_{round_number + 1}"
+    install_hardcases(download_root, target)
+    return target
 
 
 # ---------------------------------------------------------------- main
@@ -353,6 +427,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="The loop's last round: train both models, pick no next round")
     parser.add_argument("--final-test", action="store_true",
                         help="After the stop: this round's YOLO26n on the test split, once -> artifacts/final_test/")
+    parser.add_argument("--test-run", type=int, default=1, help="With --final-test: -> artifacts/final_test/run_K")
+    parser.add_argument("--mine-only", action="store_true",
+                        help="Round N is already trained (continued after the stop): only pick round N+1")
     parser.add_argument("--kaggle-dataset", required=True, help="Existing private Kaggle dataset owner/slug")
     parser.add_argument("--kaggle-kernel", required=True, help="Kaggle kernel owner/slug to update and run")
     parser.add_argument("--dataset-root", type=Path, default=PROJECT_ROOT / "dataset")
@@ -370,8 +447,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.prelabel_round0 and args.round != 0:
         parser.error("--prelabel-round0 is for --round 0 only; later rounds get predictions from the Kaggle round")
-    if sum([args.prelabel_round0, args.final, args.final_test]) > 1:
-        parser.error("use only one of --prelabel-round0, --final, --final-test")
+    if sum([args.prelabel_round0, args.final, args.final_test, args.mine_only]) > 1:
+        parser.error("use only one of --prelabel-round0, --final, --final-test, --mine-only")
     return args
 
 
@@ -417,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
         return main_prelabel(args, dataset_ref, kernel_ref, dataset_root, manifest)
     if args.final_test:
         return main_final_test(args, dataset_ref, kernel_ref, dataset_root)
+    if args.mine_only:
+        return main_mine_only(args, dataset_ref, kernel_ref, dataset_root, manifest)
 
     from scripts.al_helpers import collect_data_version, require_released_data
     from TV4_Training.scripts.run_round import ensure_output_available, pull_inputs
@@ -462,8 +541,36 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def main_mine_only(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, dataset_root: Path,
+                   manifest: Path) -> int:
+    n = args.round
+    target = PROJECT_ROOT / "artifacts" / "hardcases" / f"round_{n + 1}"
+    if target.exists():
+        raise FileExistsError(f"{target} already exists")
+    cfg = load_config(args.config)
+    models = PROJECT_ROOT / "artifacts" / "models"
+    with tempfile.TemporaryDirectory(prefix="pipeline_kaggle_mine_") as temporary:
+        work = args.keep.resolve() if args.keep else Path(temporary)
+        upload, kernel_dir = work / "dataset", work / "kernel"
+        if upload.exists():
+            raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
+        upload.mkdir(parents=True)
+        kcfg = build_mine_upload(upload, n, dataset_ref, dataset_root, manifest, cfg, models)
+        build_kernel(kernel_dir, dataset_ref, kernel_ref, n, args.machine_shape)
+        print(f"Round {n} (already trained): pick round {n + 1} from shard {kcfg['shard']}, "
+              f"upload {upload_size(upload):.2f} GB in {upload}")
+        if args.dry_run:
+            print("Dry run: nothing uploaded.")
+            return 0
+        download = run_on_kaggle(upload, kernel_dir, work, dataset_ref, kernel_ref, args,
+                                 f"pipeline round {n} mine only", target)
+        install_mined(download, n)
+    print(f"hardcases: {target}")
+    return 0
+
+
 def main_final_test(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, dataset_root: Path) -> int:
-    target = PROJECT_ROOT / "artifacts" / "final_test"
+    target = final_test_dir(PROJECT_ROOT, args.test_run)
     if target.exists():
         raise FileExistsError(f"{target} already exists")
     cfg = load_config(args.config)
