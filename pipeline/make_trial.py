@@ -75,8 +75,10 @@ def build(out: Path, seed_n: int, pool_n: int, val_n: int) -> None:
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
         tar.extractall(out, filter="data")
 
-    # 2. the small dataset
+    # 2. the small dataset (the real pointers of splits the trial does not have are dropped)
     trial = out / "dataset"
+    for pointer in ("test.dvc", "gt_labels.dvc", "train_seed.dvc", "pool.dvc", "val.dvc", "metadata.dvc"):
+        (trial / pointer).unlink(missing_ok=True)
     rows = []
     for row in seed:
         copy(dataset / row["image_path"], trial / "train_seed" / "images" / row["image_id"])
