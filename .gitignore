@@ -71,3 +71,4 @@ __pycache__/
 /artifacts/pipeline/.lock
 /artifacts/pipeline/.runtime.json
 /artifacts/pipeline/*.tmp
+/artifacts/pipeline/requests/

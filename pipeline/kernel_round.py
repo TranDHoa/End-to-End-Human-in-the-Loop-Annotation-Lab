@@ -21,9 +21,11 @@ Output root:
 
 Round 0 (kernel_config mode=prelabel): nothing is trained yet; TV2's pretrained models
 predict the uploaded seed images -> artifacts/predictions/round_0/ (see run_prelabel).
-The loop's last round (mine=false) trains both models and stops after step 2. When the
-loop is continued after it (trained=true), trained/main and trained/aux are round N's
-packages: steps 1-2 are skipped and only round N+1 is picked.
+The loop's last round (mine=false) trains both models and stops after step 2. An uploaded
+trained/main or trained/aux (round N's package: the loop was continued, or a failed run
+finished that model) skips that model's training.
+Drafts for round N+1 (predictions_*.json) are drawn at draft_imgsz, TV2's inference size;
+the hard-case scores use the training size.
 After the stop (mode=final_test): the best round's YOLO26n on the test split, once
 -> artifacts/final_test/metrics.json (see run_final_test).
 """
@@ -145,12 +147,14 @@ def run_round(
     weights = lambda key: str(input_root / cfg["weights"][key]) if cfg["weights"][key].endswith(".pt") \
         and (input_root / cfg["weights"][key]).is_file() else cfg["weights"][key]
 
-    if cfg.get("trained"):  # round N was trained earlier (the loop was continued): only pick round N+1
-        import shutil
+    # trained/<main|aux>: a model of this round that is already trained (the loop was continued,
+    # or a failed run finished it); its training step is then skipped
+    import shutil
 
-        for key, target in (("main", main_dir), ("aux", aux_dir)):
-            if not target.exists():
-                shutil.copytree(input_root / "trained" / key, target)
+    for key, target in (("main", main_dir), ("aux", aux_dir)):
+        if (input_root / "trained" / key / "metrics.json").is_file() and not target.exists():
+            shutil.copytree(input_root / "trained" / key, target)
+            print(f"[train_{key}] reusing the uploaded package", flush=True)
     step("train_main", main_dir / "metrics.json", lambda: train_fn(
         input_root, main_dir, n, cfg["main_model"], weights("main"), optional("previous_metrics.json"), cfg))
     step("train_aux", aux_dir / "metrics.json", lambda: train_fn(
@@ -180,12 +184,19 @@ def run_round(
         report = hard_cases.mine(candidates, main_preds["images"], aux_preds["images"], stage,
                                  cfg["selection"], seed=f"round-{n + 1}")
         chosen = {r["image_id"] for r in hard_cases.read_csv(stage / "selected_images.csv")}
-        write_json(stage / "predictions_main.json", subset(main_preds, chosen))
-        write_json(stage / "predictions_aux.json", subset(aux_preds, chosen))
-        old_files = [shard_dir / "images" / name for name in sorted(chosen)]
+        chosen_files = [shard_dir / "images" / name for name in sorted(chosen)]
+        draft = int(cfg.get("draft_imgsz") or imgsz)
+        if draft == imgsz:  # the shard predictions are already at the draft size
+            write_json(stage / "predictions_main.json", subset(main_preds, chosen))
+            write_json(stage / "predictions_aux.json", subset(aux_preds, chosen))
+        else:  # TV2 drafts at its own size (round 0: 1280); scores above stay at the training size
+            write_json(stage / "predictions_main.json", predict_fn(
+                str(main_dir / "best.pt"), "yolo", chosen_files, draft, device, False))
+            write_json(stage / "predictions_aux.json", predict_fn(
+                str(aux_dir / "best.pt"), "rtdetr", chosen_files, draft, device, False))
         old = cfg["old_model"]
         write_json(stage / "predictions_old.json", predict_fn(
-            weights("old"), "yolo", old_files, imgsz, device, bool(old["coco"])))
+            weights("old"), "yolo", chosen_files, draft, device, bool(old["coco"])))
         receipt["mining"] = {k: report[k] for k in ("candidates", "selected", "hard", "control_random")}
         stage.rename(hard_dir)
 

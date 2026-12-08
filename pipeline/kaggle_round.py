@@ -31,7 +31,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -167,6 +167,38 @@ def add_code(stage: Path) -> None:
             target.write_text("", encoding="utf-8")  # package marker that only exists implicitly here
 
 
+def reusable_packages(round_number: int, models_root: Path) -> dict[str, Path]:
+    """Packages a failed Kaggle run of this round did finish (TV4 publishes a package only when
+    it is complete), found in the salvaged outputs round_N.failed-kaggle-*/ (newest first)."""
+    found: dict[str, Path] = {}
+    salvaged = sorted(models_root.glob(f"round_{round_number}.failed-kaggle-*"), reverse=True)
+    for key, name in (("main", f"round_{round_number}"), ("aux", f"round_{round_number}_aux")):
+        for folder in salvaged:
+            hits = [p.parent for p in folder.rglob("metrics.json")
+                    if p.parent.name == name and (p.parent / "best.pt").is_file()]
+            if hits:
+                found[key] = hits[0]
+                break
+    return found
+
+
+def add_reusable_packages(stage: Path, round_number: int, models_root: Path) -> list[str]:
+    """Upload them as trained/<main|aux>: the kernel then skips training that model."""
+    from TV4_Training.scripts.run_round import TRAINING_RUN_DIR
+
+    packages = reusable_packages(round_number, models_root)
+    for key, package in packages.items():
+        shutil.copytree(package, stage / "trained" / key, ignore=shutil.ignore_patterns(TRAINING_RUN_DIR))
+    return sorted(packages)
+
+
+def draft_imgsz(tv2_config: Path | None = None) -> int:
+    """TV2's inference size (round 0 drafts): later rounds draw their drafts at the same size,
+    so small signs and lights are found as well as in round 0."""
+    path = tv2_config or PROJECT_ROOT / "TV2_Prelabel" / "configs" / "prelabel_config.yaml"
+    return int(yaml.safe_load(path.read_text(encoding="utf-8"))["imgsz"])
+
+
 def build_upload(stage: Path, round_number: int, dataset_ref: str, dataset_root: Path, manifest: Path,
                  classes: Path, data_version: dict[str, Any], cfg: dict[str, Any],
                  models_root: Path, shards_path: Path = SHARDS, mine: bool = True) -> dict[str, Any]:
@@ -188,9 +220,11 @@ def build_upload(stage: Path, round_number: int, dataset_ref: str, dataset_root:
     if previous:
         start = add_start_weights(stage, round_number, models_root, cfg)
         shutil.copy2(previous[1] / "metrics.json", stage / "previous_metrics_aux.json")
+    reused = add_reusable_packages(stage, round_number, models_root)
     add_code(stage)
     kcfg = kernel_config(round_number, cfg, previous is not None)
-    kcfg["shard"], kcfg["mine"], kcfg["start_from_round"] = shard, mine, start
+    kcfg.update(shard=shard, mine=mine, start_from_round=start, reused=reused)
+    kcfg["draft_imgsz"] = draft_imgsz()
     (stage / "kernel_config.json").write_text(json.dumps(kcfg, indent=2) + "\n", encoding="utf-8")
     return kcfg
 
@@ -215,7 +249,7 @@ def build_mine_upload(stage: Path, round_number: int, dataset_ref: str, dataset_
     start = add_start_weights(stage, round_number, models_root, cfg) if round_number else None
     add_code(stage)
     kcfg = kernel_config(round_number, cfg, round_number > 0)
-    kcfg.update(shard=shard, mine=True, trained=True, start_from_round=start)
+    kcfg.update(shard=shard, mine=True, reused=["aux", "main"], start_from_round=start, draft_imgsz=draft_imgsz())
     (stage / "kernel_config.json").write_text(json.dumps(kcfg, indent=2) + "\n", encoding="utf-8")
     (stage / "dataset-metadata.json").write_text(json.dumps({"id": dataset_ref}, indent=2) + "\n",
                                                  encoding="utf-8")
@@ -341,13 +375,24 @@ def install_outputs(download_root: Path, round_number: int, project: Path = PROJ
                     mine: bool = True) -> dict[str, Path]:
     from TV4_Training.scripts.run_kaggle_round import install_kernel_output
 
+    """Everything is checked in the download before anything is installed; a target that an
+    earlier, interrupted install already completed is kept (so --install-from can finish it)."""
     models = project / "artifacts" / "models"
     installed = {"main": models / f"round_{round_number}", "aux": models / f"round_{round_number}_aux"}
-    install_kernel_output(download_root, installed["main"])
-    install_kernel_output(download_root, installed["aux"])
     if mine:
         installed["hardcases"] = project / "artifacts" / "hardcases" / f"round_{round_number + 1}"
-        install_hardcases(download_root, installed["hardcases"])
+    marker = {"main": "metrics.json", "aux": "metrics.json", "hardcases": "selected_images.csv"}
+    missing = [f"{t.name}/{marker[k]}" for k, t in installed.items()
+               if not any(p.parent.name == t.name for p in download_root.rglob(marker[k]))]
+    if missing:
+        raise FileNotFoundError(f"The Kaggle output in {download_root} lacks {missing}; nothing was installed")
+    for key, target in installed.items():
+        if (target / marker[key]).is_file():
+            print(f"{target} is already installed; kept", flush=True)
+        elif key == "hardcases":
+            install_hardcases(download_root, target)
+        else:
+            install_kernel_output(download_root, target)
     return installed
 
 
@@ -441,7 +486,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--skip-dvc-pull", action="store_true")
     parser.add_argument("--allow-unreleased-data", action="store_true", help="Experiments only")
     parser.add_argument("--dry-run", action="store_true", help="Build the upload in --keep and stop")
-    parser.add_argument("--keep", type=Path, help="Build the upload here instead of a temporary directory")
+    parser.add_argument("--keep", type=Path, help="Build the upload here instead of .work/kaggle/<run>-<time>")
+    parser.add_argument("--install-from", type=Path,
+                        help="Install a kept Kaggle output (a failed install) instead of a new Kaggle run")
     parser.add_argument("--confirm-upload", action="store_true",
                         help="Acknowledge uploading QC data and pool images to the private Kaggle dataset")
     args = parser.parse_args(argv)
@@ -452,12 +499,26 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
+def require_private(dataset_ref: str) -> None:
+    """Refuse to upload unless Kaggle itself says the dataset is private (not just the config)."""
+    from TV4_Training.scripts.run_kaggle_round import kaggle_command
+
+    with tempfile.TemporaryDirectory(prefix="kaggle_meta_") as folder:
+        kaggle_command("datasets", "metadata", dataset_ref, "-p", folder)
+        meta = json.loads((Path(folder) / "dataset-metadata.json").read_text(encoding="utf-8"))
+    info = meta.get("info", meta)
+    if info.get("isPrivate") is not True:
+        raise PermissionError(f"Kaggle dataset {dataset_ref} is not private (isPrivate={info.get('isPrivate')!r}); "
+                              "make it private on kaggle.com before uploading BDD100K images and team labels")
+
+
 def run_on_kaggle(upload: Path, kernel_dir: Path, work: Path, dataset_ref: str, kernel_ref: str,
                   args: argparse.Namespace, message: str, salvage_to: Path) -> Path:
     """New dataset version -> run the kernel -> download its output (TV4's Kaggle helpers)."""
     from TV4_Training.scripts.run_kaggle_round import (
         kaggle_command, salvage_kernel_output, wait_for_status)
 
+    require_private(dataset_ref)
     kaggle_command("datasets", "version", "-p", str(upload), "-m", message, "-r", "zip", "-t")
     wait_for_status(["datasets", "status", dataset_ref], args.timeout_seconds, args.poll_seconds,
                     ("COMPLETE", "READY", "SUCCEEDED"), ("RUNNING", "PROCESSING", "PENDING", "QUEUED"))
@@ -469,7 +530,7 @@ def run_on_kaggle(upload: Path, kernel_dir: Path, work: Path, dataset_ref: str, 
     except RuntimeError:
         salvage_kernel_output(kernel_ref, salvage_to)
         raise
-    print(f"Kaggle run finished: {status}")
+    print(f"Kaggle run finished: {status}", flush=True)
     download = work / "output"
     download.mkdir()
     kaggle_command("kernels", "output", kernel_ref, "-p", str(download), "-o")
@@ -480,11 +541,61 @@ def upload_size(upload: Path) -> float:
     return sum(p.stat().st_size for p in upload.rglob("*") if p.is_file()) / 1e9
 
 
+WORK_ROOT = PROJECT_ROOT / ".work" / "kaggle"
+
+
+def latest_download(label: str, work_root: Path = WORK_ROOT) -> Path | None:
+    """The newest kept Kaggle output for this kind of run (see execute)."""
+    found = sorted(p / "output" for p in work_root.glob(f"{label}-*") if (p / "output").is_dir())
+    return found[-1] if found else None
+
+
+def new_work_dir(label: str) -> Path:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for index in range(1000):
+        work = WORK_ROOT / f"{label}-{stamp}" if index == 0 else WORK_ROOT / f"{label}-{stamp}-{index}"
+        if not work.exists():
+            return work
+    raise FileExistsError(f"No free work folder for {label} in {WORK_ROOT}")
+
+
+def execute(args: argparse.Namespace, label: str, dataset_ref: str, kernel_ref: str, message: str,
+            salvage_to: Path, build: Callable[[Path, Path], str], install: Callable[[Path], None]) -> int:
+    """Build the upload and kernel in .work/kaggle/<label>-<time>/, run it, install the output.
+    The download stays there until it is installed: if installing fails, fix the cause and
+    run the same command with --install-from <that folder>/output (no new Kaggle run)."""
+    if args.install_from:
+        install(args.install_from.resolve())
+        print(f"Installed from {args.install_from}")
+        return 0
+    work = args.keep.resolve() if args.keep else new_work_dir(label)
+    upload, kernel_dir = work / "dataset", work / "kernel"
+    if upload.exists():
+        raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
+    upload.mkdir(parents=True)
+    summary = build(upload, kernel_dir)
+    print(f"{summary}, upload {upload_size(upload):.2f} GB in {upload}", flush=True)
+    if args.dry_run:
+        print("Dry run: nothing uploaded.")
+        return 0
+    download = run_on_kaggle(upload, kernel_dir, work, dataset_ref, kernel_ref, args, message, salvage_to)
+    shutil.rmtree(upload)  # the copy sent to Kaggle; the download is what matters now
+    try:
+        install(download)
+    except Exception:
+        print(f"Installing failed; the Kaggle output is kept in {download}. After fixing the cause, run the same "
+              f"command with --install-from {download} (no new Kaggle run).", flush=True)
+        raise
+    if not args.keep:
+        shutil.rmtree(work)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from TV4_Training.scripts.run_kaggle_round import validate_reference
 
     args = parse_args(argv)
-    if not (args.dry_run or args.confirm_upload):
+    if not (args.dry_run or args.confirm_upload or args.install_from):
         raise SystemExit("Pass --confirm-upload once the Kaggle dataset is confirmed private (or use --dry-run).")
     dataset_ref = validate_reference(args.kaggle_dataset, "--kaggle-dataset")
     kernel_ref = validate_reference(args.kaggle_kernel, "--kaggle-kernel")
@@ -503,42 +614,39 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     n = args.round
     mine = not args.final
-    if not args.skip_dvc_pull:
-        pull_inputs(n)
-    data_version = collect_data_version(PROJECT_ROOT, dataset_root, n, manifest)
-    if not args.allow_unreleased_data:
-        require_released_data(data_version)
     models = PROJECT_ROOT / "artifacts" / "models"
-    for target in (models / f"round_{n}", models / f"round_{n}_aux"):
-        ensure_output_available(target)
-    hard_target = PROJECT_ROOT / "artifacts" / "hardcases" / f"round_{n + 1}"
-    if mine and hard_target.exists():
-        raise FileExistsError(f"{hard_target} already exists")
 
-    with tempfile.TemporaryDirectory(prefix="pipeline_kaggle_round_") as temporary:
-        work = args.keep.resolve() if args.keep else Path(temporary)
-        upload, kernel_dir = work / "dataset", work / "kernel"
-        if upload.exists():
-            raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
-        upload.mkdir(parents=True)
-        kcfg = build_upload(upload, n, dataset_ref, dataset_root, manifest, args.classes, data_version, cfg, models,
-                            mine=mine)
+    def install(download: Path) -> None:
+        installed = install_outputs(download, n, mine=mine)
+        for key, path in installed.items():
+            print(f"{key}: {path}")
+        if mine:
+            report = json.loads((installed["hardcases"] / "mining_report.json").read_text(encoding="utf-8"))
+            print(json.dumps(report["unseen_data"], indent=2))
+
+    if not args.install_from:
+        if not args.skip_dvc_pull:
+            pull_inputs(n)
+        for target in (models / f"round_{n}", models / f"round_{n}_aux"):
+            ensure_output_available(target)
+        hard_target = PROJECT_ROOT / "artifacts" / "hardcases" / f"round_{n + 1}"
+        if mine and hard_target.exists():
+            raise FileExistsError(f"{hard_target} already exists")
+
+    def build(upload: Path, kernel_dir: Path) -> str:
+        data_version = collect_data_version(PROJECT_ROOT, dataset_root, n, manifest)
+        if not args.allow_unreleased_data:
+            require_released_data(data_version)
+        kcfg = build_upload(upload, n, dataset_ref, dataset_root, manifest, args.classes, data_version, cfg,
+                            models, mine=mine)
         build_kernel(kernel_dir, dataset_ref, kernel_ref, n, args.machine_shape)
         shard_text = (f"shard {kcfg['shard']} ({len(list((upload / 'pool_shard' / 'images').iterdir()))} images)"
                       if mine else "last round, no mining")
-        print(f"Round {n}: {shard_text}, epochs {kcfg['epochs']}, upload {upload_size(upload):.2f} GB in {upload}")
-        if args.dry_run:
-            print("Dry run: nothing uploaded.")
-            return 0
-        download = run_on_kaggle(upload, kernel_dir, work, dataset_ref, kernel_ref, args,
-                                 f"pipeline round {n}", models / f"round_{n}")
-        installed = install_outputs(download, n, mine=mine)
-    for key, path in installed.items():
-        print(f"{key}: {path}")
-    if mine:
-        print(json.dumps(json.loads((installed["hardcases"] / "mining_report.json").read_text(encoding="utf-8"))
-                         ["unseen_data"], indent=2))
-    return 0
+        reused = f", reusing trained {sorted(kcfg['reused'])} from a failed run" if kcfg.get("reused") else ""
+        return f"Round {n}: {shard_text}, epochs {kcfg['epochs']}{reused}"
+
+    return execute(args, f"round_{n}", dataset_ref, kernel_ref, f"pipeline round {n}", models / f"round_{n}",
+                   build, install)
 
 
 def main_mine_only(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, dataset_root: Path,
@@ -549,24 +657,14 @@ def main_mine_only(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, 
         raise FileExistsError(f"{target} already exists")
     cfg = load_config(args.config)
     models = PROJECT_ROOT / "artifacts" / "models"
-    with tempfile.TemporaryDirectory(prefix="pipeline_kaggle_mine_") as temporary:
-        work = args.keep.resolve() if args.keep else Path(temporary)
-        upload, kernel_dir = work / "dataset", work / "kernel"
-        if upload.exists():
-            raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
-        upload.mkdir(parents=True)
+
+    def build(upload: Path, kernel_dir: Path) -> str:
         kcfg = build_mine_upload(upload, n, dataset_ref, dataset_root, manifest, cfg, models)
         build_kernel(kernel_dir, dataset_ref, kernel_ref, n, args.machine_shape)
-        print(f"Round {n} (already trained): pick round {n + 1} from shard {kcfg['shard']}, "
-              f"upload {upload_size(upload):.2f} GB in {upload}")
-        if args.dry_run:
-            print("Dry run: nothing uploaded.")
-            return 0
-        download = run_on_kaggle(upload, kernel_dir, work, dataset_ref, kernel_ref, args,
-                                 f"pipeline round {n} mine only", target)
-        install_mined(download, n)
-    print(f"hardcases: {target}")
-    return 0
+        return f"Round {n} (already trained): pick round {n + 1} from shard {kcfg['shard']}"
+
+    return execute(args, f"mine_{n}", dataset_ref, kernel_ref, f"pipeline round {n} mine only", target,
+                   build, lambda download: print(f"hardcases: {install_mined(download, n)}"))
 
 
 def main_final_test(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, dataset_root: Path) -> int:
@@ -575,24 +673,18 @@ def main_final_test(args: argparse.Namespace, dataset_ref: str, kernel_ref: str,
         raise FileExistsError(f"{target} already exists")
     cfg = load_config(args.config)
     model_dir = PROJECT_ROOT / "artifacts" / "models" / f"round_{args.round}"
-    with tempfile.TemporaryDirectory(prefix="pipeline_kaggle_final_test_") as temporary:
-        work = args.keep.resolve() if args.keep else Path(temporary)
-        upload, kernel_dir = work / "dataset", work / "kernel"
-        if upload.exists():
-            raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
-        upload.mkdir(parents=True)
+
+    def build(upload: Path, kernel_dir: Path) -> str:
         kcfg = build_final_test_upload(upload, dataset_ref, dataset_root, args.classes, model_dir, args.round, cfg)
         build_kernel(kernel_dir, dataset_ref, kernel_ref, args.round, args.machine_shape)
-        print(f"Final test: round {args.round} {kcfg['main_model']} on {kcfg['images']} test images, "
-              f"upload {upload_size(upload):.2f} GB in {upload}")
-        if args.dry_run:
-            print("Dry run: nothing uploaded.")
-            return 0
-        download = run_on_kaggle(upload, kernel_dir, work, dataset_ref, kernel_ref, args,
-                                 f"pipeline final test (round {args.round})", target)
+        return f"Final test: round {args.round} {kcfg['main_model']} on {kcfg['images']} test images"
+
+    def install(download: Path) -> None:
         install_final_test(download, target)
-    print(f"final test: {target}")
-    return 0
+        print(f"final test: {target}")
+
+    return execute(args, f"final_test_{args.test_run}", dataset_ref, kernel_ref,
+                   f"pipeline final test (round {args.round})", target, build, install)
 
 
 def main_prelabel(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, dataset_root: Path,
@@ -600,24 +692,17 @@ def main_prelabel(args: argparse.Namespace, dataset_ref: str, kernel_ref: str, d
     target = PROJECT_ROOT / "artifacts" / "predictions" / "round_0"
     if target.exists():
         raise FileExistsError(f"{target} already exists")
-    with tempfile.TemporaryDirectory(prefix="pipeline_kaggle_prelabel_") as temporary:
-        work = args.keep.resolve() if args.keep else Path(temporary)
-        upload, kernel_dir = work / "dataset", work / "kernel"
-        if upload.exists():
-            raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
-        upload.mkdir(parents=True)
+
+    def build(upload: Path, kernel_dir: Path) -> str:
         kcfg = build_prelabel_upload(upload, dataset_ref, dataset_root, manifest)
         build_kernel(kernel_dir, dataset_ref, kernel_ref, 0, args.machine_shape)
-        print(f"Round 0 pre-label: {kcfg['images']} seed images, models {kcfg['models']}, imgsz {kcfg['imgsz']}, "
-              f"upload {upload_size(upload):.2f} GB in {upload}")
-        if args.dry_run:
-            print("Dry run: nothing uploaded.")
-            return 0
-        download = run_on_kaggle(upload, kernel_dir, work, dataset_ref, kernel_ref, args,
-                                 "pipeline round 0 pre-label", target)
+        return f"Round 0 pre-label: {kcfg['images']} seed images, models {kcfg['models']}, imgsz {kcfg['imgsz']}"
+
+    def install(download: Path) -> None:
         install_predictions(download, target)
-    print(f"predictions: {target}")
-    return 0
+        print(f"predictions: {target}")
+
+    return execute(args, "prelabel_0", dataset_ref, kernel_ref, "pipeline round 0 pre-label", target, build, install)
 
 
 if __name__ == "__main__":

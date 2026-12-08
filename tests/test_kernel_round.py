@@ -97,6 +97,15 @@ class KernelRoundTest(unittest.TestCase):
             self.assertTrue((out / "artifacts" / "models" / "round_2_aux" / "best.pt").is_file())
             self.assertTrue((out / "artifacts" / "hardcases" / "round_3" / "selected_images.csv").is_file())
 
+    def test_drafts_are_drawn_again_at_tv2s_size_for_the_chosen_images(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            inp, out = Path(tmp) / "in", Path(tmp) / "out"
+            cfg = {**make_input(inp), "draft_imgsz": 128}
+            fakes = Fakes()
+            K.run_round(inp, out, cfg, fakes.train, fakes.predict)
+            self.assertEqual([(p[1], p[2]) for p in fakes.predicted],
+                             [("yolo", 60), ("rtdetr", 60), ("yolo", 20), ("rtdetr", 20), ("yolo", 20)])
+
     def test_last_round_trains_both_and_mines_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             inp, out = Path(tmp) / "in", Path(tmp) / "out"

@@ -116,6 +116,8 @@ def repo_root() -> Path:
 
 
 def state_directory() -> Path:
+    if os.environ.get("TV3_STATE_DIR"):  # set by pipeline/run_pipeline.py for a separate (trial) state
+        return Path(os.environ["TV3_STATE_DIR"])
     root = os.environ.get("LOCALAPPDATA")
     if root:
         return Path(root) / "TV3CvatImporter"

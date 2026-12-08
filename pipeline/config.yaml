@@ -22,7 +22,8 @@ training:                  # TV4 on Kaggle, both models every round
   epochs_first: 20         # round 0 (from pretrained weights)
   epochs_next: 10          # later rounds start from an earlier checkpoint (init_from)
   init_from: best          # best = checkpoint with the best val mAP50-95 so far; previous = round N-1
-                           # either way round N trains on every released round 0..N
+                           # either way round N trains on every released round 0..N. That starting
+                           # checkpoint is also the "old model" whose drafts TV2 compares (model_changes)
   imgsz: 640
 
 stop:                      # pipeline/stopping.py; checked after every round is trained
@@ -36,8 +37,10 @@ stop:                      # pipeline/stopping.py; checked after every round is 
 automation:                # pipeline/run_pipeline.py
   prelabel_device: cpu     # models run on Kaggle (round 0 too); only used with TV2's --run-models
   auto_export: false       # false = the lead approves each export: run_pipeline.py approve --round N
-  dvc_push: false          # true = dvc push -r team_storage after every step (backup)
+  dvc_push: true           # dvc push -r team_storage after every step: the team's labels are backed up
+                           # off this disk. If the push fails the step is not done and is retried.
   git_commit: true         # commit the DVC pointers of every step on main (no push)
   kaggle_dataset: ""       # private Kaggle dataset owner/slug (must exist)
   kaggle_kernel: ""        # Kaggle kernel owner/slug
-  kaggle_upload_confirmed: false  # set true once the dataset is confirmed private
+  kaggle_upload_confirmed: false  # the lead's consent to upload; privacy itself is checked with the
+                                  # Kaggle API before every upload (isPrivate must be true)

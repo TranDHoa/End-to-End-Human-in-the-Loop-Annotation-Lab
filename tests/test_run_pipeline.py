@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -189,6 +190,118 @@ class LoopTest(unittest.TestCase):
                     pass
         with P.Lock(self.dir):  # released again
             pass
+
+
+class OperationsTest(unittest.TestCase):
+    """Running it day to day: requests while watch runs, failures, a lost commit, a stale lock."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "pipeline"
+        self.cfg = {"automation": {"auto_export": False}}
+        self.quiet = patch("builtins.print")
+        self.quiet.start()
+
+    def tearDown(self) -> None:
+        self.quiet.stop()
+        self.tmp.cleanup()
+
+    def at_export(self) -> tuple[dict, FakeSteps]:
+        steps = FakeSteps()
+        state = P.advance(P.new_state(), steps, self.cfg, self.dir)
+        self.assertEqual(state["stage"], "export")
+        return state, steps
+
+    def test_a_queued_approval_is_applied_by_the_running_process(self) -> None:
+        state, steps = self.at_export()
+        P.queue_request(self.dir, "approve", round=0)  # what `approve` does while watch holds the lock
+        state = P.advance(P.read_state(self.dir), steps, self.cfg, self.dir, force=False)
+        self.assertIn(("export", 0), steps.calls)
+        self.assertIn("pipeline: export of round 0 approved", [m for _, m, _ in steps.saved])
+        self.assertEqual(list((self.dir / "requests").glob("*.json")), [])
+
+    def test_approval_of_another_round_is_refused(self) -> None:
+        state, steps = self.at_export()
+        with self.assertRaisesRegex(P.PipelineError, "only the current round"):
+            P.check_approval(state, 3)
+        P.queue_request(self.dir, "approve", round=3)
+        state = P.advance(P.read_state(self.dir), steps, self.cfg, self.dir)
+        self.assertNotIn(("export", 0), steps.calls)
+        self.assertIn("only the current round", state["request_errors"][0]["error"])
+
+    def test_watch_backs_off_and_gives_up_on_a_failing_kaggle_stage(self) -> None:
+        steps = FakeSteps()
+        steps.kaggle = lambda n, final=False: (_ for _ in ()).throw(RuntimeError("quota"))
+        cfg = {"automation": {"auto_export": True}}
+        with self.assertRaisesRegex(RuntimeError, "quota"):
+            P.advance(P.new_state(), steps, cfg, self.dir, force=False)
+        state = P.advance(P.read_state(self.dir), steps, cfg, self.dir, force=False)  # too soon: waits
+        self.assertIn("next try at", state["waiting"]["reason"])
+        for _ in range(2):
+            state["retry"]["next_at"] = 0
+            P.write_state(self.dir, state)
+            with self.assertRaises(RuntimeError):
+                P.advance(P.read_state(self.dir), steps, cfg, self.dir, force=False)
+            state = P.read_state(self.dir)
+        state["retry"]["next_at"] = 0
+        state = P.advance(state, steps, cfg, self.dir, force=False)
+        self.assertIn("failed 3 times", state["waiting"]["reason"])  # no fourth upload by itself
+        with self.assertRaises(RuntimeError):  # a manual `run` tries again
+            P.advance(state, steps, cfg, self.dir, force=True)
+        self.assertEqual(P.backoff_seconds(1), 60)
+        self.assertEqual(P.backoff_seconds(30), 3600)
+
+    def test_a_failed_commit_leaves_the_stage_to_be_done_again(self) -> None:
+        steps = FakeSteps()
+        real_save = steps.save
+
+        def save(outputs, extra, message, tag=None):
+            if message == "pipeline: round 0 cvat_import" and not getattr(save, "failed", False):
+                save.failed = True
+                raise RuntimeError("index.lock exists")
+            real_save(outputs, extra, message, tag)
+
+        steps.save = save
+        with self.assertRaisesRegex(RuntimeError, "index.lock"):
+            P.advance(P.new_state(), steps, self.cfg, self.dir)
+        state = P.read_state(self.dir)
+        self.assertEqual(state["stage"], "cvat_import")  # not marked done
+        self.assertNotIn("cvat_import", [h["stage"] for h in state["history"]])
+        state = P.advance(state, steps, self.cfg, self.dir)
+        self.assertIn("pipeline: round 0 cvat_import", [m for _, m, _ in steps.saved])
+        self.assertIsNone(state["retry"])
+
+    def test_a_lock_left_by_a_dead_process_is_taken_over(self) -> None:
+        self.dir.mkdir(parents=True)
+        (self.dir / ".lock").write_text("999999999")
+        self.assertFalse(P.pid_alive(999999999))
+        self.assertTrue(P.pid_alive(os.getpid()))
+        with P.Lock(self.dir):
+            self.assertEqual((self.dir / ".lock").read_text(), str(os.getpid()))
+            self.assertFalse(P.Lock(self.dir).acquire())  # a live holder is respected
+
+    def test_a_kept_kaggle_download_is_installed_instead_of_a_new_run(self) -> None:
+        root = Path(self.tmp.name)
+        kept = root / ".work" / "kaggle" / "round_2-20261209-101010" / "output"
+        kept.mkdir(parents=True)
+        steps = P.Steps({"automation": {}}, root=root)
+        with patch.object(P.Steps, "python") as python:
+            steps.kaggle_round("round_2", "--round", "2")
+            self.assertEqual(python.call_args.args[-2:], ("--install-from", str(kept)))
+            self.assertFalse(kept.parent.exists())
+            steps.kaggle_round("round_2", "--round", "2")  # nothing kept any more: a normal run
+            self.assertNotIn("--install-from", python.call_args.args)
+
+    def test_tool_output_is_streamed_and_its_tail_kept_on_failure(self) -> None:
+        steps = P.Steps({"automation": {}}, root=Path(self.tmp.name))
+        script = Path(self.tmp.name) / "tool.py"
+        script.write_text("import sys\nfor i in range(100): print('line', i)\nsys.exit(3)\n")
+        with self.assertRaises(P.PipelineError) as caught:
+            steps.python(str(script))
+        self.assertIn("line 99", str(caught.exception))
+        self.assertNotIn("line 0\n", str(caught.exception))
+        printed = [c.args[0] for c in print.call_args_list if c.args]
+        self.assertIn("  line 0", printed)
 
 
 class SaveTest(unittest.TestCase):

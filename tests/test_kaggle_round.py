@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -15,7 +16,7 @@ sys.path.insert(0, str(PROJECT))
 
 from pipeline import hard_cases as H  # noqa: E402
 from pipeline import kaggle_round as R  # noqa: E402
-from TV4_Training.scripts.run_kaggle_round import CODE_FILES  # noqa: E402
+from TV4_Training.scripts.run_kaggle_round import CODE_FILES, install_kernel_output  # noqa: E402
 from TV4_Training.scripts.run_round import HANDOFF_FILES  # noqa: E402
 
 MANIFEST_FIELDS = ["image_id", "group_id", "active_split", "label_status", "image_path",
@@ -204,7 +205,7 @@ class KaggleRoundTest(unittest.TestCase):
             stage.mkdir()
             kcfg = R.build_mine_upload(stage, 2, "me/data", tmp / "dataset", manifest, cfg, models,
                                        tmp / "shards.csv")
-            self.assertTrue(kcfg["trained"] and kcfg["mine"])
+            self.assertTrue(kcfg["mine"]); self.assertEqual(kcfg["reused"], ["aux", "main"])
             self.assertEqual((stage / "trained" / "main" / "best.pt").read_text(), "2")
             self.assertEqual((stage / "weights" / "main.pt").read_text(), "0")  # what round 2 started from
             self.assertEqual(kcfg["start_from_round"], {"main": 0, "aux": 0})
@@ -242,6 +243,94 @@ class KaggleRoundTest(unittest.TestCase):
             self.assertTrue((installed["hardcases"] / "kernel_round.json").is_file())
             with self.assertRaises(FileExistsError):
                 R.install_hardcases(tmp / "download", installed["hardcases"])
+
+    @staticmethod
+    def download(root: Path, n: int, hardcases: bool = True) -> Path:
+        out = root / "download" / "artifacts"
+        for name in (f"round_{n}", f"round_{n}_aux"):
+            (out / "models" / name).mkdir(parents=True)
+            for f in HANDOFF_FILES:
+                (out / "models" / name / f).write_text(name)
+        if hardcases:
+            (out / "hardcases" / f"round_{n + 1}").mkdir(parents=True)
+            (out / "hardcases" / f"round_{n + 1}" / "selected_images.csv").write_text("x")
+        return root / "download"
+
+    def test_an_incomplete_download_installs_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            download = self.download(tmp, 1, hardcases=False)
+            with self.assertRaisesRegex(FileNotFoundError, "round_2/selected_images.csv"):
+                R.install_outputs(download, 1, tmp / "project")
+            self.assertFalse((tmp / "project").exists())
+
+    def test_an_interrupted_install_is_finished_from_the_kept_download(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch("builtins.print"):
+            tmp = Path(tmp)
+            download = self.download(tmp, 1)
+            project = tmp / "project"
+            install_kernel_output(download, project / "artifacts" / "models" / "round_1")  # then it broke
+            installed = R.install_outputs(download, 1, project)
+            self.assertEqual((installed["aux"] / "best.pt").read_text(), "round_1_aux")
+            self.assertTrue((installed["hardcases"] / "selected_images.csv").is_file())
+
+    def test_execute_keeps_the_download_when_installing_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch("builtins.print"):
+            tmp = Path(tmp)
+            args = SimpleNamespace(install_from=None, keep=None, dry_run=False)
+
+            def fake_run(upload, kernel_dir, work, *rest):
+                (work / "output").mkdir()
+                return work / "output"
+
+            def broken_install(download):
+                raise OSError("disk full")
+
+            with patch.object(R, "WORK_ROOT", tmp / "work"), patch.object(R, "run_on_kaggle", fake_run):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    R.execute(args, "round_3", "me/d", "me/k", "m", tmp / "salvage",
+                              lambda upload, kernel: "built", broken_install)
+                kept = list((tmp / "work").glob("round_3-*/output"))
+                self.assertEqual(len(kept), 1)
+                self.assertFalse((kept[0].parent / "dataset").exists())  # the upload copy is dropped
+                installed = []
+                R.execute(SimpleNamespace(install_from=kept[0], keep=None, dry_run=False), "round_3", "me/d",
+                          "me/k", "m", tmp / "salvage", lambda u, k: self.fail("no new build"), installed.append)
+                self.assertEqual(installed, [kept[0].resolve()])
+                R.execute(args, "round_3", "me/d", "me/k", "m", tmp / "salvage",
+                          lambda upload, kernel: "built", lambda download: None)
+                self.assertEqual(len(list((tmp / "work").iterdir())), 1)  # a good run leaves nothing behind
+
+    def test_upload_needs_kaggle_to_say_the_dataset_is_private(self) -> None:
+        def fake_metadata(is_private):
+            def command(*arguments):
+                folder = Path(arguments[arguments.index("-p") + 1])
+                (folder / "dataset-metadata.json").write_text(json.dumps({"info": {"isPrivate": is_private}}))
+            return command
+
+        with patch("TV4_Training.scripts.run_kaggle_round.kaggle_command", fake_metadata(True)):
+            R.require_private("me/data")
+        for value in (False, None):
+            with patch("TV4_Training.scripts.run_kaggle_round.kaggle_command", fake_metadata(value)):
+                with self.assertRaisesRegex(PermissionError, "not private"):
+                    R.require_private("me/data")
+
+    def test_a_failed_runs_finished_model_is_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            salvage = models / "round_2.failed-kaggle-20261209-101010" / "artifacts" / "models"
+            (salvage / "round_2").mkdir(parents=True)
+            for f in ("best.pt", "metrics.json"):
+                (salvage / "round_2" / f).write_text("main")
+            (salvage / "round_2_aux.building").mkdir()  # aux did not finish
+            (salvage / "round_2_aux.building" / "metrics.json").write_text("{}")
+            stage = Path(tmp) / "stage"
+            self.assertEqual(R.add_reusable_packages(stage, 2, models), ["main"])
+            self.assertEqual((stage / "trained" / "main" / "best.pt").read_text(), "main")
+            self.assertFalse((stage / "trained" / "aux").exists())
+
+    def test_drafts_use_tv2s_inference_size(self) -> None:
+        self.assertEqual(R.draft_imgsz(), 1280)
 
 
 if __name__ == "__main__":

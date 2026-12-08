@@ -28,15 +28,22 @@ max rounds, val mAP plateau, target mAP, or the pool running out. Then
 Each round trains on every released round 0..N; it starts from the checkpoint with the best
 val mAP50-95 so far (training.init_from: best) or from round N-1 (previous).
 
-After each step the outputs are `dvc add`-ed, optionally `dvc push`-ed (automation.dvc_push)
-and their pointers committed on the current branch (automation.git_commit). Nothing is pushed
-to Git. A failed step is recorded and retried on the next run; finished work is not redone.
+After each step the outputs are `dvc add`-ed, `dvc push`-ed (automation.dvc_push) and their
+pointers committed on the current branch (automation.git_commit). Nothing is pushed to Git.
+A step counts as done only once that worked; otherwise it runs again (finished work is found
+and not redone).
+
+`approve` and `continue` can be typed while `watch` runs: they queue a request that watch
+applies at its next tick. watch reads config.yaml again every tick. After a failure watch
+waits 1, 2, 4 ... minutes (at most an hour) before trying again, and stops trying a Kaggle
+stage by itself after 3 failures; `run` always tries at once.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -73,7 +80,8 @@ def new_state() -> dict[str, Any]:
             "waiting": None, "last_error": None}
 
 
-RUNTIME_KEYS = ("waiting", "last_error")  # change on every poll: kept out of Git (.runtime.json)
+# change on every poll or failure: kept out of Git (.runtime.json)
+RUNTIME_KEYS = ("waiting", "last_error", "retry", "request_errors")
 
 
 def read_state(state_dir: Path) -> dict[str, Any]:
@@ -102,35 +110,162 @@ def write_state(state_dir: Path, state: dict[str, Any]) -> Path:
     return path
 
 
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":  # os.kill(pid, 0) would terminate the process on Windows
+        import ctypes  # noqa: PLC0415
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        try:
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 class Lock:
-    """One pipeline process at a time (watch + a manual run would race on CVAT and DVC)."""
+    """One pipeline process at a time (watch + a manual run would race on CVAT and DVC).
+    A lock left by a process that no longer runs (crash, power cut) is taken over."""
 
     def __init__(self, state_dir: Path) -> None:
         self.path = state_dir / ".lock"
 
-    def __enter__(self) -> "Lock":
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def holder(self) -> int | None:
         try:
-            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            raise PipelineError(f"Another pipeline run holds {self.path} (pid {self.path.read_text().strip()}); "
-                                "if none is running, delete that file") from None
-        os.write(descriptor, str(os.getpid()).encode())
-        os.close(descriptor)
+            pid = int(self.path.read_text(encoding="utf-8").strip() or 0)
+        except (FileNotFoundError, ValueError):
+            return None
+        return pid if pid_alive(pid) else None
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(2):
+            try:
+                descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                if self.holder() is not None:
+                    return False
+                print(f"Removing a stale {self.path} (its process is gone)", flush=True)
+                self.path.unlink(missing_ok=True)
+                continue
+            os.write(descriptor, str(os.getpid()).encode())
+            os.close(descriptor)
+            return True
+        return False
+
+    def __enter__(self) -> "Lock":
+        if not self.acquire():
+            raise PipelineError(f"Another pipeline run holds {self.path} (pid {self.holder()})")
         return self
 
     def __exit__(self, *exc: Any) -> None:
         self.path.unlink(missing_ok=True)
 
 
+# ---------------------------------------------------------------- requests from the lead
+# `approve` and `continue` only leave a request file; whichever process holds the lock (a
+# running `watch`, or the command itself when nothing runs) applies it at its next tick.
+REQUEST_KINDS = ("approve", "continue")
+
+
+def queue_request(state_dir: Path, kind: str, **data: Any) -> Path:
+    if kind not in REQUEST_KINDS:
+        raise ValueError(kind)
+    folder = state_dir / "requests"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{time.time_ns()}-{kind}.json"
+    write_json_atomic(path, {"kind": kind, "at": now(), **data})
+    return path
+
+
+def check_approval(state: dict[str, Any], round_number: int) -> None:
+    """Only the round the loop is on, once it is in review/QC or waiting for the export."""
+    if round_number != state["round"] or state["stage"] not in ("review_qc", "export"):
+        raise PipelineError(f"approve --round {round_number} refused: the loop is at round {state['round']} "
+                            f"{state['stage']}; only the current round can be approved, during review_qc or export")
+
+
+def apply_requests(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_dir: Path) -> dict[str, Any]:
+    folder = state_dir / "requests"
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        request = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            if request["kind"] == "approve":
+                check_approval(state, int(request["round"]))
+                if request["round"] not in state["approved_exports"]:
+                    state["approved_exports"].append(int(request["round"]))
+                message = f"pipeline: export of round {request['round']} approved"
+            else:
+                state = reopen(state, steps, cfg)
+                message = f"pipeline: continue after round {state['history'][-1]['round']}"
+            steps.save([], [write_state(state_dir, state)], message)
+            print(f"[{now()}] {message}", flush=True)
+        except PipelineError as exc:
+            state["request_errors"] = ((state.get("request_errors") or []) + [{**request, "error": str(exc)}])[-5:]
+            write_state(state_dir, state)
+            print(f"[{now()}] request {request['kind']} refused: {exc}", flush=True)
+        path.unlink()
+    return state
+
+
 # ---------------------------------------------------------------- the loop
+HEAVY_STAGES = ("kaggle", "mine_more", "final_test")  # each try uploads GBs and spends GPU quota
+HEAVY_TRIES = 3  # automatic tries of a heavy stage before only a manual `run` tries it again
+
+
+def backoff_seconds(failures: int) -> int:
+    return min(3600, 60 * 2 ** max(0, failures - 1))  # 1, 2, 4, ... minutes, at most an hour
+
+
+def check_retry(state: dict[str, Any], n: int, stage: str, force: bool) -> None:
+    """After a failure, `watch` waits longer each time, and gives up on a heavy stage after
+    HEAVY_TRIES; a manual `run` (force) always tries at once."""
+    retry = state.get("retry")
+    if force or not retry or (retry["round"], retry["stage"]) != (n, stage):
+        return
+    heavy = stage in HEAVY_STAGES or (stage == "prelabel" and n == 0)  # round 0 pre-label runs on Kaggle
+    if heavy and retry["failures"] >= HEAVY_TRIES:
+        raise Waiting(f"round {n} {stage} failed {retry['failures']} times (last: {retry['error']}); fix the cause, "
+                      "then try again by hand: python pipeline/run_pipeline.py run")
+    if time.time() < retry["next_at"]:
+        raise Waiting(f"round {n} {stage} failed {retry['failures']} time(s); next try at "
+                      f"{time.strftime('%H:%M:%S', time.localtime(retry['next_at']))} (last: {retry['error']})")
+
+
+def record_failure(state: dict[str, Any], n: int, stage: str, exc: BaseException) -> None:
+    error = f"{type(exc).__name__}: {exc}"
+    retry = state.get("retry")
+    failures = retry["failures"] + 1 if retry and (retry["round"], retry["stage"]) == (n, stage) else 1
+    state["retry"] = {"round": n, "stage": stage, "failures": failures, "error": error[-500:],
+                      "next_at": time.time() + backoff_seconds(failures)}
+    state["last_error"] = {"round": n, "stage": stage, "error": error, "at": now()}
+
+
 def advance(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_dir: Path,
-            max_steps: int = 100) -> dict[str, Any]:
-    """Run stages until one has to wait. Every finished stage is saved and committed at once."""
+            max_steps: int = 100, force: bool = True) -> dict[str, Any]:
+    """Apply the lead's requests, then run stages until one has to wait. A stage counts as done
+    only once its outputs are committed: if the commit (or dvc push) fails, the state is put
+    back and the stage runs again (it detects its finished work, so nothing is redone).
+    force=False (watch) honours the retry back-off after failures."""
+    import copy  # noqa: PLC0415
+
     auto = cfg.get("automation", {})
+    state = apply_requests(state, steps, cfg, state_dir)
     for _ in range(max_steps):
         n, stage = state["round"], state["stage"]
         try:
+            check_retry(state, n, stage, force)
             if stage == "finished":
                 stop = state["stop"]
                 raise Waiting(f"the loop has finished after round {stop['round']} ({stop['reason']}); "
@@ -149,17 +284,17 @@ def advance(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_di
                 info = getattr(steps, stage)(n) or {}
         except Waiting as wait:
             state["waiting"] = {"round": n, "stage": stage, "reason": str(wait), "at": now()}
-            state["last_error"] = None
             write_state(state_dir, state)
             return state
         except Exception as exc:
-            state["last_error"] = {"round": n, "stage": stage, "error": f"{type(exc).__name__}: {exc}", "at": now()}
+            record_failure(state, n, stage, exc)
             write_state(state_dir, state)
             raise
+        before = copy.deepcopy(state)
         outputs = info.pop("outputs", [])
         tag = info.get("tag")
         state["history"].append({"round": n, "stage": stage, "at": now(), **info})
-        state["waiting"] = state["last_error"] = None
+        state["waiting"] = state["last_error"] = state["retry"] = None
         if stage == "final_test":
             state["stage"] = "finished"
             state["stop"]["test_map50_95"] = info.get("test_map50_95")
@@ -180,7 +315,13 @@ def advance(state: dict[str, Any], steps: "Steps", cfg: dict[str, Any], state_di
         else:
             state["stage"] = STAGES[STAGES.index(stage) + 1]
         path = write_state(state_dir, state)
-        steps.save(outputs, [path], f"pipeline: round {n} {stage}", tag)
+        try:
+            steps.save(outputs, [path], f"pipeline: round {n} {stage}", tag)
+        except Exception as exc:  # not saved = not done: back to the stage, which finds its work done
+            state = before
+            record_failure(state, n, stage, exc)
+            write_state(state_dir, state)
+            raise
     raise PipelineError(f"Stopped after {max_steps} steps without waiting; check the state")
 
 
@@ -218,8 +359,8 @@ class Steps:
         self.prelabel_mode = prelabel_mode  # None | "replace" | "use-existing"
         self._tv3 = None
         if self.auto.get("tv3_state_dir"):  # e.g. a trial copy: keep its CVAT importer state apart
-            # TV3 keeps its state under %LOCALAPPDATA%\TV3CvatImporter (see state_directory()).
-            os.environ["LOCALAPPDATA"] = str((root / self.auto["tv3_state_dir"]).resolve())
+            # TV3's own override (state_directory()); LOCALAPPDATA stays as it is for dvc, git, kaggle.
+            os.environ["TV3_STATE_DIR"] = str((root / self.auto["tv3_state_dir"] / "TV3CvatImporter").resolve())
 
     # -- helpers
     def sh(self, *command: str) -> str:
@@ -234,7 +375,25 @@ class Steps:
         return result.stdout
 
     def python(self, *arguments: str) -> str:
-        return self.sh(sys.executable, *arguments)
+        """Members' tools (Kaggle runs, DVC, TV1/TV2 scripts) can take hours: their output is
+        shown line by line as it comes, and its tail goes into the error if they fail."""
+        import collections  # noqa: PLC0415
+
+        command = (sys.executable, "-u", *arguments)
+        print("$", subprocess.list2cmdline(command), flush=True)
+        tail: collections.deque[str] = collections.deque(maxlen=60)
+        lines: list[str] = []
+        with subprocess.Popen(command, cwd=self.root, text=True, encoding="utf-8", errors="replace",
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1) as process:
+            assert process.stdout is not None
+            for line in process.stdout:
+                print("  " + line.rstrip(), flush=True)
+                tail.append(line.rstrip())
+                lines.append(line)
+            code = process.wait()
+        if code:
+            raise PipelineError(f"{' '.join(arguments[:3])} failed ({code}):\n" + "\n".join(tail)[-3000:])
+        return "".join(lines)
 
     def dvc_add(self, *paths: str) -> list[str]:
         self.python("-m", "dvc", "add", *paths)
@@ -273,6 +432,18 @@ class Steps:
         return {r["image_id"] for r in read_csv(self.root / "artifacts" / "hardcases" / f"round_{n}" /
                                                 "selected_images.csv")}
 
+    def kaggle_round(self, label: str, *arguments: str) -> None:
+        """pipeline/kaggle_round.py; a Kaggle output kept from a failed install is installed
+        instead of starting a new Kaggle run (no second upload, no second GPU run)."""
+        work = self.root / ".work" / "kaggle"
+        kept = sorted(p / "output" for p in work.glob(f"{label}-*") if (p / "output").is_dir())
+        if kept:
+            print(f"Installing the Kaggle output kept in {kept[-1]} (no new Kaggle run)", flush=True)
+            self.python("-m", "pipeline.kaggle_round", *arguments, "--install-from", str(kept[-1]))
+            shutil.rmtree(kept[-1].parent)
+        else:
+            self.python("-m", "pipeline.kaggle_round", *arguments)
+
     def kaggle_refs(self, n: int, *extra: str) -> tuple[str, str]:
         dataset, kernel = self.auto.get("kaggle_dataset"), self.auto.get("kaggle_kernel")
         if not (dataset and kernel):
@@ -308,8 +479,8 @@ class Steps:
         predictions = "artifacts/predictions/round_0"
         if n == 0 and command and not (self.root / predictions / "predictions_aux.json").is_file():
             dataset, kernel = self.kaggle_refs(0, "--prelabel-round0")
-            self.python("-m", "pipeline.kaggle_round", "--round", "0", "--prelabel-round0",
-                        "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
+            self.kaggle_round("prelabel_0", "--round", "0", "--prelabel-round0",
+                              "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
         if n == 0 and (self.root / predictions).is_dir():
             outputs += self.dvc_add(predictions)
         if command:
@@ -390,9 +561,9 @@ class Steps:
         if not final:
             targets.append(f"artifacts/hardcases/round_{n + 1}")
         if not all((self.root / t).is_dir() and any((self.root / t).iterdir()) for t in targets):
-            self.python("-m", "pipeline.kaggle_round", "--round", str(n), "--kaggle-dataset", dataset,
-                        "--kaggle-kernel", kernel, "--confirm-upload", "--skip-dvc-pull",
-                        *(["--final"] if final else []))
+            self.kaggle_round(f"round_{n}", "--round", str(n), "--kaggle-dataset", dataset,
+                              "--kaggle-kernel", kernel, "--confirm-upload", "--skip-dvc-pull",
+                              *(["--final"] if final else []))
         metrics = json.loads((self.root / targets[0] / "metrics.json").read_text(encoding="utf-8"))
         if final:
             return {"outputs": self.dvc_add(*targets), "map50_95": metrics.get("map50_95"), "final": True}
@@ -409,8 +580,8 @@ class Steps:
         rel = f"artifacts/hardcases/round_{n + 1}"
         if not self.mined(n + 1):
             dataset, kernel = self.kaggle_refs(n, "--mine-only")
-            self.python("-m", "pipeline.kaggle_round", "--round", str(n), "--mine-only",
-                        "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
+            self.kaggle_round(f"mine_{n}", "--round", str(n), "--mine-only",
+                              "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
         report = json.loads((self.root / rel / "mining_report.json").read_text(encoding="utf-8"))
         return {"outputs": self.dvc_add(rel, "artifacts/pool_shards"), "next_round_images": report["selected"]}
 
@@ -422,8 +593,8 @@ class Steps:
             if not (self.root / "dataset" / "test" / "labels").is_dir():
                 self.python("-m", "dvc", "pull", "-r", "base_storage", "dataset/test.dvc", "-j", "2")
             dataset, kernel = self.kaggle_refs(best, "--final-test")
-            self.python("-m", "pipeline.kaggle_round", "--round", str(best), "--final-test", "--test-run", str(run),
-                        "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
+            self.kaggle_round(f"final_test_{run}", "--round", str(best), "--final-test", "--test-run", str(run),
+                              "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
         metrics = json.loads((self.root / rel / "metrics.json").read_text(encoding="utf-8"))
         if metrics.get("round") != best:
             raise PipelineError(f"{rel} is for round {metrics.get('round')}, the loop chose round {best}")
@@ -454,6 +625,11 @@ def show(state: dict[str, Any], cfg: dict[str, Any] | None = None) -> None:
     if state.get("last_error"):
         print(f"Last error ({state['last_error']['stage']}, {state['last_error']['at']}): "
               f"{state['last_error']['error']}")
+    for request in state.get("request_errors") or []:
+        print(f"Refused request {request['kind']} ({request['at']}): {request['error']}")
+    queued = sorted((STATE_DIR / "requests").glob("*.json")) if (STATE_DIR / "requests").is_dir() else []
+    if queued:
+        print(f"Queued requests: {', '.join(p.stem.split('-', 1)[1] for p in queued)}")
     for item in state["history"][-8:]:
         extra = {k: v for k, v in item.items() if k not in ("round", "stage", "at")}
         print(f"  {item['at']}  round {item['round']} {item['stage']} done  {json.dumps(extra, ensure_ascii=False)}")
@@ -484,34 +660,40 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     mode = ("replace" if getattr(args, "replace_prelabel", False)
             else "use-existing" if getattr(args, "use_existing_prelabel", False) else None)
-    steps = Steps(cfg, prelabel_mode=mode)
-    with Lock(STATE_DIR):
+    if args.command in ("approve", "continue"):
         state = read_state(STATE_DIR)
         if args.command == "approve":
-            if args.round not in state["approved_exports"]:
-                state["approved_exports"].append(args.round)
-            write_state(STATE_DIR, state)
-            print(f"Export of round {args.round} approved.")
-            state = advance(state, steps, cfg, STATE_DIR)
-        elif args.command == "continue":
-            state = reopen(state, steps, cfg)
-            path = write_state(STATE_DIR, state)
-            steps.save([], [path], f"pipeline: continue after round {state['history'][-1]['round']}")
-            print(f"Loop reopened at round {state['round']} {state['stage']}.")
-            state = advance(state, steps, cfg, STATE_DIR)
-        elif args.command == "run":
-            state = advance(state, steps, cfg, STATE_DIR)
+            check_approval(state, args.round)  # refused at once; checked again when it is applied
+            queue_request(STATE_DIR, "approve", round=args.round)
+        else:
+            queue_request(STATE_DIR, "continue")
+        lock = Lock(STATE_DIR)
+        if not lock.acquire():  # a running watch applies it at its next tick
+            print(f"{args.command} queued; the running pipeline (pid {lock.holder()}) applies it within a minute.")
+            return 0
+        try:
+            state = advance(read_state(STATE_DIR), Steps(cfg, prelabel_mode=mode), cfg, STATE_DIR)
+        finally:
+            lock.__exit__()
+        show(state, cfg)
+        return 0
+    with Lock(STATE_DIR):
+        if args.command == "run":
+            state = advance(read_state(STATE_DIR), Steps(cfg, prelabel_mode=mode), cfg, STATE_DIR)
         else:
             if args.interval < 15:
                 parser.error("--interval must be at least 15 seconds")
             while True:
+                # config.yaml and the state are read again every tick: edits and requests apply
+                cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+                state = read_state(STATE_DIR)
                 try:
-                    state = advance(state, steps, cfg, STATE_DIR)
+                    state = advance(state, Steps(cfg, prelabel_mode=mode), cfg, STATE_DIR, force=False)
                     print(f"[{now()}] {state['waiting']['reason'] if state.get('waiting') else 'ok'}", flush=True)
-                except Exception as exc:  # recorded in the state; try again next time
+                except Exception as exc:  # recorded in the state; tried again after a back-off
                     print(f"[{now()}] round {state['round']} {state['stage']} failed: {exc}", flush=True)
                     state = read_state(STATE_DIR)
-                if state["stage"] == "finished":
+                if state["stage"] == "finished" and not any((STATE_DIR / "requests").glob("*.json")):
                     break
                 time.sleep(args.interval)
     show(state, cfg)
