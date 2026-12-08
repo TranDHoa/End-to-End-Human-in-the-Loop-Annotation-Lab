@@ -185,6 +185,38 @@ Train trên `dataset/round_0/images` và `dataset/round_0/labels`, validation tr
 
 Test do TV1 cung cấp riêng hoặc cấu hình một remote đánh giá riêng khi được cấp quyền. Không dùng test để chọn checkpoint, tune hyperparameter hoặc lựa chọn hard cases.
 
+#### Chạy tự động train và xuất gói cho TV5
+
+CLI dưới đây tự động train/đánh giá trên `val`, rồi xuất checkpoint và thống kê để TV5 nhận bàn giao. TV5 tự chạy mining theo đúng phạm vi của thành viên 5; CLI này không tạo selection hard cases. Cần cập nhật pointer đã phát hành trước (`git pull --ff-only origin main`). `--pull` tải các round và metadata từ `team_storage`, cùng `val` từ `base_storage`; lệnh không tự đổi branch hay tải pool/test.
+
+```powershell
+python -m TV4_Training.scripts.run_round --round 0 --model yolo26n --pull
+```
+
+Sau khi TV1 phát hành round 1, pull checkpoint/metrics vòng 0 để dùng làm mốc, rồi chạy lại với `--round 1 --previous-metrics artifacts/models/round_0/metrics.json`. Tool kiểm tra manifest và nhãn QC, train trên hợp các round đã phát hành, rồi đánh giá bằng `val`. Nếu không có metrics vòng trước thì tool vẫn xuất metrics vòng hiện tại, nhưng ghi rõ không tính được độ chênh lệch. Máy cần GPU NVIDIA tương thích; mặc định dùng `device=0`. Với Kaggle, gắn một input private có cấu trúc chung `round_N/`, `val/`, `metadata/` dưới cùng một root, truyền root đó qua `--dataset-root` và bỏ `--pull`.
+
+Mặc định model khởi tạo từ pretrained weights (`yolo26n.pt` hoặc `rtdetr-l.pt`). Có thể đặt `--weights` để dùng checkpoint vòng trước; cần giữ chính sách khởi tạo nhất quán khi so sánh các vòng. Nếu dùng RT-DETR-L, đặt `--batch 4` để phù hợp bộ nhớ GPU. Môi trường train cần `ultralytics==8.4.228`.
+
+Trước khi train, tool kiểm tra dữ liệu đúng là round đã phát hành: có đủ pointer `dataset/round_0..N.dvc`, pointer không bị sửa chưa commit và `dvc status` khớp. Nếu không, tool dừng. `--allow-unreleased-data` chỉ dùng để thử nghiệm; báo cáo khi đó ghi rõ "không bàn giao". Commit, tag và md5 của từng pointer được ghi vào `run_metadata.json` (`data_version`).
+
+Trong lúc chạy, mọi thứ được ghi vào `artifacts/models/round_N.building/`. Chỉ khi đủ file bàn giao, thư mục mới được đổi tên thành `round_N/`, nên không có gói dở dang để `dvc add` nhầm. Nếu lần chạy trước bị dừng, lần sau chuyển thư mục cũ sang `round_N.failed-<thời gian>/` (không xóa) rồi chạy lại. Lịch sử train đầy đủ (`weights/last.pt`, `results.csv`, …) nằm ở `artifacts/models/round_N_training_run/`, chỉ giữ trên máy, không `dvc add`. Ba loại thư mục này đã được Git ignore; chỉ chạy `dvc add artifacts/models/round_N`, không `dvc add artifacts/models`.
+
+Gói bàn giao `artifacts/models/round_N/` gồm `best.pt`, `metrics.json`, `round_metrics.csv`, `top_k_detections.csv`, `run_metadata.json`, `training_report.md`, `results.csv` (loss/mAP theo epoch) và `train_args.yaml` (siêu tham số, đã bỏ đường dẫn máy). Metrics gồm Precision/Recall, mAP50/mAP50–95, AP theo các ngưỡng IoU 0.50–0.95 và AP từng lớp; khi có metrics round trước, báo cáo ghi delta. `top_k_detections.csv` xếp hạng Top-K detection trên `val` theo confidence; confidence chỉ là điểm xếp hạng, không phải độ chính xác hoặc hard-case score. Tool không tự push lên DVC/Git; TV4 kiểm tra và bàn giao gói model/metrics cho TV5 theo quy trình hiện tại.
+
+##### Tự upload dữ liệu và chạy training trên Kaggle
+
+Có thể dùng Kaggle CLI để kéo DVC, tạo phiên bản mới cho một Kaggle Dataset **đã tồn tại và đặt private**, submit kernel GPU, đợi chạy xong rồi tải artifacts về. Cài Kaggle CLI (`pipx install kaggle`) và đăng nhập (`kaggle auth login`) trước. Chỉ dùng dataset private mà tài khoản có quyền cập nhật và đã được nhóm duyệt; lệnh yêu cầu `--confirm-upload`. Không lưu API token trong repo. Lần đầu cần tạo Kaggle Dataset private; kernel sẽ được tạo nếu chưa có hoặc cập nhật theo slug truyền vào. Công cụ chỉ version dataset hiện có.
+
+```powershell
+python -m TV4_Training.scripts.run_kaggle_round `
+  --round 0 `
+  --kaggle-dataset <owner>/<private-dataset-slug> `
+  --kaggle-kernel <owner>/<training-kernel-slug> `
+  --confirm-upload --enable-internet
+```
+
+Mặc định lệnh tự pull round QC/metadata từ `team_storage` và `val` từ `base_storage`. Gói gửi Kaggle chỉ gồm round QC, `val`, manifest đã lọc còn train/val, class config và code cần train; **không** gồm `pool` hay `test`. `--enable-internet` là tùy chọn riêng vì notebook có thể cần tải Ultralytics/pretrained weights. Dùng `--skip-dvc-pull` nếu dữ liệu đã có sẵn tại `dataset/`. `--top-k` (mặc định 100) điều chỉnh số detection confidence cao nhất được xuất. Kaggle cần quyền cập nhật Dataset, GPU quota và đủ thời gian chạy; script dừng với lỗi nếu Kaggle job thất bại hoặc timeout. Khi job thất bại, script thử tải output dở dang về `artifacts/models/round_N.failed-kaggle-<thời gian>/` để xem lỗi. Artifacts được tải qua `round_N.building/` rồi mới thành `artifacts/models/round_N/`; lịch sử train vào `round_N_training_run/`. Kernel tự cài `ultralytics==8.4.228` và nhận thông tin phiên bản dữ liệu (`data_version.json`) từ máy chạy lệnh. Dùng dataset và kernel Kaggle **riêng** cho tool này, vì mỗi lần chạy sẽ ghi đè code kernel và nội dung phiên bản dataset mới nhất. Chưa có quyền truy cập Kaggle trong máy chạy lệnh thì bước upload/run không thể tự thực hiện.
+
 ### Thành viên 5 — Hard Case Mining
 
 ```powershell
@@ -407,6 +439,19 @@ git push origin al-round-01
 ```
 
 Đảm bảo bộ nhãn QC chứa chính xác một TXT cho mỗi ảnh đã chọn và không chứa file thừa. Script yêu cầu các round liên tục và chọn đủ nhóm `group_id` còn khả dụng. Các round là delta (batch mới), không phải toàn bộ train. `dataset/pool/` không bị xóa ảnh vật lý; manifest `active_split` xác định pool còn lại. Chỉ TV1 chỉnh sửa metadata. Không chạy lại script 03 ở chế độ sinh metadata sau khi có round; nếu cần audit base dùng `--audit-only` trên máy TV1 có đủ dữ liệu gốc.
+
+### Đánh giá test cuối cùng
+
+Không chạy test trong từng vòng active learning. Sau khi chốt vòng cuối, TV1 chạy lệnh dưới đây một lần để so baseline round 0 với checkpoint cuối trên cùng test set được bảo vệ:
+
+```powershell
+python -m TV4_Training.scripts.evaluate_final_test `
+  --baseline artifacts/models/round_0/best.pt `
+  --final artifacts/models/round_N/best.pt --model yolo26n `
+  --test-root dataset/test --output .work/final_test --confirm-final
+```
+
+Thay `round_N` bằng vòng cuối thực tế. Đầu ra báo cáo mAP50–95 tổng thể và AP50–95 của traffic sign. Lệnh này chỉ gọi validation trên test, không train; không dùng kết quả để chọn checkpoint hoặc lập hard cases. Chỉ TV1 chạy khi test đã được cấp quyền và không đưa ảnh/nhãn test vào các gói DVC dùng chung.
 
 ## 7. TV1 — Kiểm tra phát hành và quản lý nguồn
 
