@@ -1,0 +1,120 @@
+# TV5 Module 5 - Active Learning configuration.
+#
+# EXPERIMENTAL ROUND on the BDD100K dataset rebuilt from the extracted
+# archive (BDD100K-20261206T182938Z-1-001/002.zip).
+#
+# The two baseline models are the *pretrained* COCO checkpoints:
+#   primary   : yolo26n  (the architecture TV4 trains)
+#   secondary : rtdetr-l (the comparison model -> disagreement signal T2)
+#
+# Both are projected onto the 6-class M50 taxonomy by the inference backend
+# (COCO -> taxonomy probability projection).
+
+run_id: bdd100k_3000_r1
+dataset_id: bdd100k_3000
+round: 1
+seed: 42
+
+models:
+  # Primary detector: the model that TV4 just produced in this round.
+  primary:
+    path: C:/Hanh/BuildPharse/M50_Hanh/yolo26n.pt
+    id: yolo26n-coco-r0
+    framework: ultralytics
+    imgsz: 640
+    conf_thresh: 0.05      # low: weak boxes are needed to compute margin
+    iou_thresh: 0.50       # NMS is executed by TV5 itself
+    device: cpu
+    class_map:
+      car: 0
+      bus: 1
+      truck: 2
+      traffic sign: 3
+      traffic light: 4
+      pedestrian: 5
+      person: 5
+      stop sign: 3
+
+  # Second detector: enables the disagreement signal (T2).
+  # The ONNX graph exposes the raw decoder outputs (boxes + logits), so the
+  # probability vector is preserved; it is ~1.6x faster than the .pt on CPU.
+  #
+  # The COCO pretrained checkpoint does NOT recognise the BDD100K
+  # "traffic sign" class (COCO only knows "stop sign"), so the 20 % quota for
+  # that class cannot be met. This is a property of the label set, not a bug:
+  # see docs/TV5-SPEC-input.md section 4.6. In production TV5 scores the pool
+  # with the TV4 checkpoint, which is trained on the M50 taxonomy.
+  secondary:
+    path: C:/Hanh/BuildPharse/M50_Hanh/rtdetr-l-raw.onnx
+    id: rtdetr-l-coco-r0
+    framework: rtdetr
+    enabled: true
+    imgsz: 640
+    conf_thresh: 0.05
+    iou_thresh: 0.50
+    device: cpu
+    class_map:
+      car: 0
+      bus: 1
+      truck: 2
+      traffic sign: 3
+      traffic light: 4
+      pedestrian: 5
+      person: 5
+      stop sign: 3
+
+budget:
+  k: 700                  # pool holds 2.091 candidates
+  control_random: 300     # random control batch (needed to measure delta-mAP)
+  # Measured on this dataset: the round selected 700 of 2.091 candidates in
+  # 1.554 s (about 26 min on a 4-core CPU), 413 of them reserved by quota.
+
+scoring:
+  weights:
+    uncertainty: 0.35
+    disagreement: 0.30
+    small_object: 0.15
+    rare_class: 0.10
+    context: 0.05
+    diversity: 0.05
+  aggregation: max        # max | sum | mean   (max = default, see report S7.2)
+  box_measure: margin     # margin | entropy | leastconf
+  normalise: rank
+  rare_classes: [bus, truck, pedestrian]
+  hard_contexts: [night, dawn/dusk, rainy, snowy, foggy, tunnel]
+  # small_area_px is inherited from the dataset spec when omitted.
+
+guardrails:
+  min_predictions: 1
+  no_signal_conf: 0.05
+  unlearnable_small_ratio: 0.60
+  drop_empty: true
+  max_small_box_px: 8
+
+quotas:
+  # Class quota (minimum share of the batch that must contain the class).
+  # "traffic sign" is unreachable with a COCO pretrained checkpoint -> the
+  # round reports a warning instead of silently under-filling the batch.
+  classes:
+    bus: 0.15
+    traffic sign: 0.20
+    traffic light: 0.15
+    pedestrian: 0.10
+  context:
+    night: 0.20
+    bad_weather: 0.15
+  context_max:
+    undefined: 0.15
+
+diversity:
+  mode: metadata_strata
+  strata: [scene, timeofday, weather]
+  max_per_stratum: 120
+
+output:
+  dir: TV5_ActiveLearning_TMP/outputs/bdd100k_3000_r1
+  write_rankings: true
+  write_raw_cache: true
+
+# Scratch space (mock datasets, caches). NOT committed.
+work_dir: TV5_ActiveLearning_TMP/work

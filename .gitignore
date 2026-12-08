@@ -43,6 +43,9 @@ __pycache__/
 *.parquet
 *.txt
 !requirements.txt
+# Documentation preview images (TV5 hard-case visual proof) must be committed.
+!TV5_ActiveLearning/docs/assets/*.jpg
+!TV5_ActiveLearning/docs/assets/*.png
 **/labels/
 **/gt_labels/
 **/original_json/
