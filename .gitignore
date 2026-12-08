@@ -67,3 +67,7 @@ __pycache__/
 # TV3 QC export: data goes through DVC (round_N.dvc is committed), never Git;
 # also covers round_N.building / .failed-* / .previous-* attempts.
 /artifacts/qc/round_*/
+# Pipeline: lock and per-poll status stay local; state.json is committed.
+/artifacts/pipeline/.lock
+/artifacts/pipeline/.runtime.json
+/artifacts/pipeline/*.tmp

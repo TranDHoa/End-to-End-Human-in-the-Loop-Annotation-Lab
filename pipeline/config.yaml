@@ -22,3 +22,12 @@ training:                  # TV4 on Kaggle, both models every round
   epochs_first: 20         # round 0 (from pretrained weights)
   epochs_next: 10          # later rounds continue from the previous round's checkpoint
   imgsz: 640
+
+automation:                # pipeline/run_pipeline.py
+  prelabel_device: cpu     # round 0 runs TV2's pretrained models locally; "0" = first GPU
+  auto_export: false       # false = the lead approves each export: run_pipeline.py approve --round N
+  dvc_push: false          # true = dvc push -r team_storage after every step (backup)
+  git_commit: true         # commit the DVC pointers of every step on main (no push)
+  kaggle_dataset: ""       # private Kaggle dataset owner/slug (must exist)
+  kaggle_kernel: ""        # Kaggle kernel owner/slug
+  kaggle_upload_confirmed: false  # set true once the dataset is confirmed private
