@@ -116,6 +116,32 @@ class KernelRoundTest(unittest.TestCase):
                 K.run_round(inp, out, cfg, fakes.train, fakes.predict)
             self.assertEqual(fakes.predicted, [])
 
+    def test_round_zero_prelabel_runs_tv2_models_on_the_seed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            inp, out = Path(tmp) / "in", Path(tmp) / "out"
+            (inp / "images").mkdir(parents=True)
+            for i in range(5):
+                (inp / "images" / f"s{i}.jpg").write_bytes(b"")
+            cfg = {"mode": "prelabel", "round": 0, "images": 5, "models": ["yolo26n.pt", "rtdetr-l.pt"],
+                   "imgsz": 1280, "conf_raw": 0.05, "device": "0"}
+            calls = []
+
+            def fake_model(weights, files, out_json, imgsz, conf_raw, device):
+                calls.append((weights, len(files), imgsz, conf_raw))
+                out_json.write_text(json.dumps({"model": weights, "imgsz": imgsz, "conf_raw": conf_raw, "images": {
+                    p.name: {"w": 1280, "h": 720, "boxes": [], "aux": []} for p in files}}), encoding="utf-8")
+
+            K.run_prelabel(inp, out, cfg, fake_model)
+            self.assertEqual(calls, [("yolo26n.pt", 5, 1280, 0.05), ("rtdetr-l.pt", 5, 1280, 0.05)])
+            target = out / "artifacts" / "predictions" / "round_0"
+            self.assertTrue((target / "predictions_main.json").is_file())
+            self.assertTrue((target / "predictions_aux.json").is_file())
+            self.assertFalse(target.with_name("round_0.building").exists())
+
+            (inp / "images" / "s0.jpg").unlink()  # upload incomplete: refuse instead of a partial round
+            with self.assertRaises(FileNotFoundError):
+                K.run_prelabel(inp, Path(tmp) / "out2", cfg, fake_model)
+
     def test_trained_boxes_keep_project_ids_and_pretrained_are_mapped(self) -> None:
         dets = [(2, 0.9, -5.0, 10.0, 50.0, 60.0), (0, 0.5, 10.0, 10.0, 10.5, 30.0)]
         boxes, _ = K.to_project_boxes(dets, 100, 100, coco=False)

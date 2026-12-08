@@ -17,6 +17,10 @@ only when complete. An interrupted run resumes from the cached model predictions
   python TV2_Prelabel/scripts/run_prelabel_round.py --round 0 --pull --device 0
   python TV2_Prelabel/scripts/run_prelabel_round.py --round 0 --limit 20   # quick trial, never published
 
+Round 0 can also take its predictions from Kaggle: pipeline/kaggle_round.py --prelabel-round0
+writes artifacts/predictions/round_0/predictions_main.json + predictions_aux.json (TV2's
+pretrained models, same settings); if they are there, prelabel.py is skipped.
+
 Rounds mined by the automated pipeline (pipeline/kernel_round.py on Kaggle) come with the
 predictions already made: next to selected_images.csv are predictions_main.json (new YOLO26n),
 predictions_aux.json (new RT-DETR-L) and predictions_old.json (the previous model). Then
@@ -85,6 +89,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Replace an existing published round (old copy is moved aside, not deleted)")
     parser.add_argument("--dvc-push", action="store_true",
                         help="After publishing: dvc add + dvc push -r team_storage (no Git actions)")
+    parser.add_argument("--predictions", type=Path,
+                        help="Folder with Kaggle predictions; default artifacts/predictions/round_0 for round 0, "
+                             "the selection's folder for later rounds")
     parser.add_argument("--run-models", action="store_true",
                         help="Run prelabel.py even if the selection comes with Kaggle predictions")
     args = parser.parse_args(argv)
@@ -100,12 +107,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.selection is None:
         args.selection = ROOT / "artifacts" / "hardcases" / f"round_{args.round}" / "selected_images.csv"
     args.given = None
-    if args.round > 0 and not args.run_models:
-        given = {key: args.selection.parent / name for key, name in GIVEN_PREDICTIONS.items()}
+    if not args.run_models:
+        # Round 0: the seed predicted on Kaggle by the pretrained models (no old model to compare).
+        # Round N>0: what the Kaggle round left beside the selection.
+        folder = args.predictions or (args.output.parent.parent / "predictions" / f"round_{args.round}"
+                                      if args.round == 0 else args.selection.parent)
+        keys = ("main", "aux") if args.round == 0 else tuple(GIVEN_PREDICTIONS)
+        given = {key: folder / GIVEN_PREDICTIONS[key] for key in keys}
         present = [key for key, path in given.items() if path.is_file()]
         if present and len(present) != len(given):
-            parser.error(f"{args.selection.parent} has only {present} of {list(given)} predictions; "
-                         "re-install the Kaggle round, or pass --run-models")
+            parser.error(f"{folder} has only {present} of {list(given)} predictions; "
+                         "re-install the Kaggle output, or pass --run-models")
         if present:
             args.given = given
     return args
@@ -281,8 +293,10 @@ def use_given_predictions(given: dict[str, Path], rows: list[dict[str, str]], st
     models = {f"new_{key}:{Path(str(loaded[key].get('model', key))).name}": loaded[key]["images"]
               for key in ("main", "aux")}
     (stage / "predictions.json").write_text(
-        json.dumps({"source": "kaggle_round", "models": models}, ensure_ascii=False), encoding="utf-8")
-    (stage / GIVEN_PREDICTIONS["old"]).write_text(json.dumps(loaded["old"], ensure_ascii=False), encoding="utf-8")
+        json.dumps({"source": "kaggle", "models": models}, ensure_ascii=False), encoding="utf-8")
+    if "old" in loaded:
+        (stage / GIVEN_PREDICTIONS["old"]).write_text(json.dumps(loaded["old"], ensure_ascii=False),
+                                                      encoding="utf-8")
 
 
 def build_round(
@@ -333,7 +347,8 @@ def build_round(
          "--images-dir", str(images_dir), "--batch-csv", str(batch),
          "--merged", str(stage / "predictions_merged.json"),
          "--out", str(stage / "qc_candidates.csv")], log)
-    if given:
+    compare_old = bool(given) and "old" in given  # round 0 has no older model
+    if compare_old:
         run([python, str(SCRIPTS / "model_changes.py"), "--old", str(stage / GIVEN_PREDICTIONS["old"]),
              "--merged", str(stage / "predictions_merged.json"), "--labels-dir", str(stage / "labels"),
              "--qc", str(stage / "qc_candidates.csv"), "--out", str(stage / MODEL_CHANGES), *draft_options], log)
@@ -345,7 +360,7 @@ def build_round(
         for path in stage.glob(pattern.format(n=n)):
             path.unlink()
     summary = verify_package(stage, rows, n)
-    if given:
+    if compare_old:
         changes = read_csv(stage / MODEL_CHANGES)
         if {row["image_id"] for row in changes} != {row["image_id"] for row in rows}:
             raise RoundError(f"{MODEL_CHANGES} does not cover exactly the round's images")
@@ -357,6 +372,7 @@ def build_round(
         source=("all_released_seed" if n == 0 else
                 f"kaggle_round_predictions:{args.selection.parent.name}" if given else
                 f"tv5_selection:{args.selection.name}"),
+        predictions="kaggle" if given else "local_models",
         config=config,
         device=args.device or config.get("device"),
         seconds=round(time.time() - started, 1),

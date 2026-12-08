@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
@@ -102,6 +103,35 @@ class KaggleRoundTest(unittest.TestCase):
             meta = (Path(tmp) / "kernel-metadata.json").read_text(encoding="utf-8")
             self.assertIn('"enable_internet": "true"', meta)
             self.assertIn('"dataset_sources": [\n    "me/data"', meta)
+
+    def test_round_zero_prelabel_upload_has_seed_images_and_tv2_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            rows = [{"image_id": f"s{i}.jpg", "group_id": f"g{i}", "active_split": "train_seed",
+                     "label_status": "unlabeled", "image_path": f"train_seed/images/s{i}.jpg",
+                     "timeofday": "daytime", "weather": "clear", "scene": "highway"} for i in range(3)]
+            rows.append({**rows[0], "image_id": "p.jpg", "active_split": "pool", "image_path": "pool/images/p.jpg"})
+            H.write_csv(tmp / "m.csv", rows, MANIFEST_FIELDS)
+            (tmp / "root" / "train_seed" / "images").mkdir(parents=True)
+            for i in range(3):
+                (tmp / "root" / "train_seed" / "images" / f"s{i}.jpg").write_bytes(b"jpg")
+            kcfg = R.build_prelabel_upload(tmp / "up", "me/data", tmp / "root", tmp / "m.csv")
+            self.assertEqual(sorted(p.name for p in (tmp / "up" / "images").iterdir()), ["s0.jpg", "s1.jpg", "s2.jpg"])
+            tv2 = R.yaml.safe_load(R.TV2_CONFIG.read_text(encoding="utf-8"))
+            self.assertEqual((kcfg["mode"], kcfg["images"], kcfg["models"], kcfg["imgsz"], kcfg["conf_raw"]),
+                             ("prelabel", 3, tv2["models"], tv2["imgsz"], tv2["conf_raw"]))
+            self.assertTrue((tmp / "up" / "training_code" / "TV2_Prelabel" / "scripts" / "prelabel.py").is_file())
+
+            out = tmp / "download" / "artifacts" / "predictions" / "round_0"
+            out.mkdir(parents=True)
+            for f in ("predictions_main.json", "predictions_aux.json", "kernel_round.json"):
+                (out / f).write_text("{}")
+            R.install_predictions(tmp / "download", tmp / "project" / "round_0")
+            self.assertTrue((tmp / "project" / "round_0" / "predictions_aux.json").is_file())
+
+    def test_prelabel_mode_is_round_zero_only(self) -> None:
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            R.parse_args(["--round", "1", "--prelabel-round0", "--kaggle-dataset", "a/b", "--kaggle-kernel", "a/c"])
 
     def test_outputs_install_through_staging(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

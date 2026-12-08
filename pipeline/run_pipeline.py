@@ -4,8 +4,9 @@
 Each round N walks through these stages; the state is kept in artifacts/pipeline/state.json
 (committed with every step, so the history of the loop is in Git):
 
-  prelabel     TV2 drafts the labels: round 0 with the pretrained models, later rounds with
-               the predictions the Kaggle round made (and flags where the new model changed)
+  prelabel     TV2 drafts the labels from predictions made on Kaggle: round 0 by the pretrained
+               models (kaggle_round --prelabel-round0), later rounds by the Kaggle round
+               (and flags where the new model changed). No model runs on this machine.
   cvat_import  TV3 puts the round into CVAT, splits jobs, assigns reviewer and QC, auto-QC issues
   review_qc    WAIT for people: review fixes, QC checks, rejected jobs go back to the reviewer
   export       WAIT for the lead: `approve --round N` (or automation.auto_export: true)
@@ -210,15 +211,27 @@ class Steps:
         return {r["image_id"] for r in read_csv(self.root / "artifacts" / "hardcases" / f"round_{n}" /
                                                 "selected_images.csv")}
 
+    def kaggle_refs(self, n: int, *extra: str) -> tuple[str, str]:
+        dataset, kernel = self.auto.get("kaggle_dataset"), self.auto.get("kaggle_kernel")
+        if not (dataset and kernel):
+            raise Waiting("set automation.kaggle_dataset and kaggle_kernel in pipeline/config.yaml")
+        if not self.auto.get("kaggle_upload_confirmed"):
+            raise Waiting("confirm the Kaggle dataset is private, then set automation.kaggle_upload_confirmed: true "
+                          f"(try first: python -m pipeline.kaggle_round --round {n} {' '.join(extra)} "
+                          f"--kaggle-dataset {dataset} --kaggle-kernel {kernel} --dry-run "
+                          "--keep .work/kaggle_dry_run)".replace("  ", " "))
+        return dataset, kernel
+
     # -- stages
     def prelabel(self, n: int) -> dict[str, Any]:
+        """TV2 builds the draft; it runs no model here: round 0 takes the pretrained models'
+        predictions from Kaggle (run first if missing), later rounds those of the Kaggle round."""
         rel = f"artifacts/prelabel/round_{n}"
         output = self.root / rel
         command = ["TV2_Prelabel/scripts/run_prelabel_round.py", "--round", str(n),
                    "--device", str(self.auto.get("prelabel_device", "cpu"))]
-        if output.exists():
-            run = json.loads((output / "prelabel_run.json").read_text(encoding="utf-8")) \
-                if (output / "prelabel_run.json").is_file() else {}
+        if output.exists():  # decided before anything is uploaded
+            run = json.loads((output / "prelabel_run.json").read_text(encoding="utf-8"))                 if (output / "prelabel_run.json").is_file() else {}
             expected = len(self.expected_images(n))
             if self.prelabel_mode == "replace":
                 command.append("--replace")
@@ -229,11 +242,21 @@ class Steps:
                     f"{rel} already exists ({run.get('images', '?')} images, this round needs {expected}). "
                     "Run again with --replace-prelabel to rebuild it"
                     + (", or --use-existing-prelabel to keep it" if run.get("images") == expected else ""))
+        outputs: list[str] = []
+        predictions = "artifacts/predictions/round_0"
+        if n == 0 and command and not (self.root / predictions / "predictions_aux.json").is_file():
+            dataset, kernel = self.kaggle_refs(0, "--prelabel-round0")
+            self.python("-m", "pipeline.kaggle_round", "--round", "0", "--prelabel-round0",
+                        "--kaggle-dataset", dataset, "--kaggle-kernel", kernel, "--confirm-upload")
+        if n == 0 and (self.root / predictions).is_dir():
+            outputs += self.dvc_add(predictions)
         if command:
             self.python(*command)
         run = json.loads((output / "prelabel_run.json").read_text(encoding="utf-8"))
-        return {"outputs": self.dvc_add(rel), "images": run["images"], "qc_candidates": run["qc_candidates"],
-                "model_changes": run.get("model_changes")}
+        if command and n == 0 and run.get("predictions") != "kaggle":
+            raise PipelineError(f"{rel} was built with local models, expected the Kaggle predictions")
+        return {"outputs": outputs + self.dvc_add(rel), "images": run["images"],
+                "qc_candidates": run["qc_candidates"], "model_changes": run.get("model_changes")}
 
     def cvat_import(self, n: int) -> dict[str, Any]:
         tv3 = self.tv3()
@@ -292,14 +315,8 @@ class Steps:
         return {"outputs": outputs, "tag": f"al-round-{n:02d}"}
 
     def kaggle(self, n: int) -> dict[str, Any]:
-        dataset, kernel = self.auto.get("kaggle_dataset"), self.auto.get("kaggle_kernel")
-        if not (dataset and kernel):
-            raise Waiting("set automation.kaggle_dataset and kaggle_kernel in pipeline/config.yaml")
-        if not self.auto.get("kaggle_upload_confirmed"):
-            raise Waiting("confirm the Kaggle dataset is private, then set automation.kaggle_upload_confirmed: true "
-                          f"(try first: python -m pipeline.kaggle_round --round {n} --kaggle-dataset {dataset} "
-                          f"--kaggle-kernel {kernel} --dry-run --keep .work/kaggle_dry_run)")
-        targets = [f"artifacts/models/round_{n}", f"artifacts/models/round_{n}_aux",
+        dataset, kernel = self.kaggle_refs(n)
+        targets =[f"artifacts/models/round_{n}", f"artifacts/models/round_{n}_aux",
                    f"artifacts/hardcases/round_{n + 1}"]
         if not all((self.root / t).is_dir() and any((self.root / t).iterdir()) for t in targets):
             self.python("-m", "pipeline.kaggle_round", "--round", str(n), "--kaggle-dataset", dataset,

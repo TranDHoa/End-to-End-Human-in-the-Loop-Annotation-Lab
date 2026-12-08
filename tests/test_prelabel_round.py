@@ -209,6 +209,29 @@ class PrelabelRoundTest(unittest.TestCase):
             self.assertTrue(summary["source"].startswith("kaggle_round_predictions"))
             self.assertTrue((output / "labels" / "pool_a.txt").read_text(encoding="utf-8").startswith("0 "))
 
+    def test_round0_uses_kaggle_predictions_without_old_model(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = self.make_dataset(root)
+            names = ["seed_a.jpg", "seed_b.jpg", "seed_c.jpg"]
+            folder = root / "artifacts" / "predictions" / "round_0"  # beside artifacts/prelabel/
+            folder.mkdir(parents=True)
+            box = [dict(cls=0, conf=0.9, x1=10.0, y1=10.0, x2=40.0, y2=30.0)]
+            for key in ("main", "aux"):
+                images = {n: dict(w=64, h=48, boxes=box, aux=[]) for n in names}
+                (folder / R.GIVEN_PREDICTIONS[key]).write_text(json.dumps({"model": f"{key}.pt", "images": images}),
+                                                               encoding="utf-8")
+
+            def no_models(command, log):
+                raise AssertionError("prelabel.py must not run when Kaggle predictions are given")
+
+            output = self.run_round(root, dataset, "--round", "0", step=no_models)
+            summary = json.loads((output / "prelabel_run.json").read_text(encoding="utf-8"))
+            self.assertEqual((summary["images"], summary["predictions"]), (3, "kaggle"))
+            self.assertNotIn("model_changes", summary)
+            self.assertFalse((output / "model_changes.csv").exists())
+            self.assertTrue((output / "labels" / "seed_b.txt").read_text(encoding="utf-8").startswith("0 "))
+
     def test_incomplete_kaggle_predictions_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

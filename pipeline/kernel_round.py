@@ -18,6 +18,9 @@ Output root:
   artifacts/hardcases/round_N+1/   selected_images.csv, scores.csv, mining_report.json,
                                    predictions_main.json, predictions_aux.json,
                                    predictions_old.json   (TV2 format, selected images)
+
+Round 0 (kernel_config mode=prelabel): nothing is trained yet; TV2's pretrained models
+predict the uploaded seed images -> artifacts/predictions/round_0/ (see run_prelabel).
 """
 from __future__ import annotations
 
@@ -177,6 +180,50 @@ def run_round(
     return receipt
 
 
+# ---------------------------------------------------------------- round 0: pre-label only
+def tv2_run_model(weights: str, files: list[Path], out_json: Path, imgsz: int, conf_raw: float,
+                  device: str) -> None:
+    """TV2's own inference (COCO -> project classes, rider aux boxes), so the drafts are the
+    same as a local prelabel.py run; it writes out_json itself."""
+    import prelabel as P
+
+    P.run_model(weights, files, out_json, imgsz, conf_raw, device)
+
+
+def run_prelabel(
+    input_root: Path,
+    output_root: Path,
+    cfg: dict[str, Any],
+    model_fn: Callable[..., None] = tv2_run_model,
+) -> dict[str, Any]:
+    """Round 0 has no trained model yet: TV2's pretrained models predict the seed images.
+    Input: kernel_config.json (mode=prelabel), images/. Output:
+    artifacts/predictions/round_0/predictions_main.json, predictions_aux.json (TV2 format)."""
+    n = cfg["round"]
+    images = sorted((input_root / "images").glob("*.jpg"))
+    expected = cfg["images"]
+    if len(images) != expected:
+        raise FileNotFoundError(f"{len(images)} images uploaded, kernel_config expects {expected}")
+    target = output_root / "artifacts" / "predictions" / f"round_{n}"
+    stage = target.with_name(target.name + ".building")
+    stage.mkdir(parents=True, exist_ok=True)
+    timings: dict[str, float] = {}
+    for key, weights in (("main", cfg["models"][0]), ("aux", cfg["models"][1])):
+        started = time.time()
+        model_fn(weights, images, stage / f"predictions_{key}.json", cfg["imgsz"], cfg["conf_raw"],
+                 cfg.get("device", "0"))
+        data = json.loads((stage / f"predictions_{key}.json").read_text(encoding="utf-8"))
+        if len(data["images"]) != expected:
+            raise RuntimeError(f"{weights}: {len(data['images'])} of {expected} images predicted")
+        timings[key] = round(time.time() - started, 1)
+    receipt = {"round": n, "mode": "prelabel", "config": cfg, "timings_seconds": timings}
+    write_json(stage / "kernel_round.json", receipt)
+    if target.exists():
+        raise FileExistsError(f"{target} exists")
+    stage.rename(target)
+    return receipt
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -185,6 +232,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     cfg = json.loads((args.input / "kernel_config.json").read_text(encoding="utf-8"))
+    if cfg.get("mode") == "prelabel":
+        receipt = run_prelabel(args.input, args.output, cfg)
+        print(json.dumps({"round": receipt["round"], "mode": "prelabel", "timings": receipt["timings_seconds"]}))
+        return 0
     receipt = run_round(args.input, args.output, cfg)
     print(json.dumps({"round": receipt["round"], "mining": receipt.get("mining"),
                       "timings": receipt["timings_seconds"]}))

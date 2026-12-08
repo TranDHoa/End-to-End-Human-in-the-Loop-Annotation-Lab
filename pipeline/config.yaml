@@ -24,7 +24,7 @@ training:                  # TV4 on Kaggle, both models every round
   imgsz: 640
 
 automation:                # pipeline/run_pipeline.py
-  prelabel_device: cpu     # round 0 runs TV2's pretrained models locally; "0" = first GPU
+  prelabel_device: cpu     # models run on Kaggle (round 0 too); only used with TV2's --run-models
   auto_export: false       # false = the lead approves each export: run_pipeline.py approve --round N
   dvc_push: false          # true = dvc push -r team_storage after every step (backup)
   git_commit: true         # commit the DVC pointers of every step on main (no push)

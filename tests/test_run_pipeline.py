@@ -154,6 +154,22 @@ class PrelabelStepTest(unittest.TestCase):
                 with self.assertRaises(P.Waiting):
                     steps.prelabel(0)
 
+    def test_round_zero_goes_to_kaggle_only_when_configured(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            steps = P.Steps({"automation": {}}, root=Path(tmp))
+            with patch.object(P.Steps, "python", side_effect=AssertionError("nothing may run")):
+                with self.assertRaisesRegex(P.Waiting, "kaggle_dataset"):
+                    steps.prelabel(0)
+                steps.auto = {"kaggle_dataset": "me/data", "kaggle_kernel": "me/kern"}
+                with self.assertRaisesRegex(P.Waiting, "kaggle_upload_confirmed.*--prelabel-round0"):
+                    steps.prelabel(0)
+            steps.auto["kaggle_upload_confirmed"] = True
+            with patch.object(P.Steps, "python", side_effect=RuntimeError("stop")) as python:
+                with self.assertRaisesRegex(RuntimeError, "stop"):
+                    steps.prelabel(0)
+            self.assertEqual(python.call_args.args[:4], ("-m", "pipeline.kaggle_round", "--round", "0"))
+            self.assertIn("--prelabel-round0", python.call_args.args)
+
 
 if __name__ == "__main__":
     unittest.main()
