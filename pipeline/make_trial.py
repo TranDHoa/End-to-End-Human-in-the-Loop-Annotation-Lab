@@ -79,6 +79,8 @@ def build(out: Path, seed_n: int, pool_n: int, val_n: int) -> None:
     trial = out / "dataset"
     for pointer in ("test.dvc", "gt_labels.dvc", "train_seed.dvc", "pool.dvc", "val.dvc", "metadata.dvc"):
         (trial / pointer).unlink(missing_ok=True)
+    for pointer in (out / "artifacts").rglob("*.dvc"):  # the real rounds' outputs: the trial starts empty
+        pointer.unlink()
     rows = []
     for row in seed:
         copy(dataset / row["image_path"], trial / "train_seed" / "images" / row["image_id"])
