@@ -1,0 +1,24 @@
+# QC team for auto_import_prelabel.py (TV3). Usernames must exist in the CVAT server
+# (CVAT requires 5-150 characters).
+# The lead maintains this file on main; changes apply to the next round imported.
+#
+# Flow per job:
+#   machine QC (TV2 auto_qc)  -> findings shown on the images as CVAT issues
+#   REVIEW  (stage annotation) -> a person in `review` fixes the model's draft, marks completed
+#   QC      (stage validation) -> a different person in `qc` checks the fix
+#       OK      -> mark completed (or acceptance): the job is done
+#       not OK  -> mark rejected: the job goes back to the same reviewer, then to QC again
+#
+# Each round becomes one CVAT task split into jobs of `segment_size` images; the images the
+# machine QC flagged most severely fill the first jobs. Each job goes to the reviewer with
+# the fewest open images, and to the least-loaded QC person who is not that reviewer.
+# Leave both lists empty to create the jobs without assigning anyone.
+
+segment_size: 50        # images per job
+image_quality: 95       # CVAT chunk JPEG quality; keep high so small signs stay legible
+
+review: []              # people who fix the draft, e.g. [an, binh, chi]
+qc: []                  # people who check the fix, e.g. [lead, dung]
+
+# One-person trial only: lets the same user review and QC a job. Keep false in production.
+allow_self_review: false

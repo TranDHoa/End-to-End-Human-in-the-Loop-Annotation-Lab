@@ -34,6 +34,16 @@ class AutoImportPrelabelTest(unittest.TestCase):
             with self.assertRaises(ImporterError):
                 cvat_host()
 
+    def test_cvat_accepts_a_host_name_that_resolves_only_to_loopback(self) -> None:
+        answers = {"cvat.local": ["127.0.0.1", "::1"], "mixed.local": ["127.0.0.1", "192.168.1.5"]}
+        fake = lambda host, port: [(None, None, None, "", (a, 0)) for a in answers[host]]
+        with patch("socket.getaddrinfo", side_effect=fake):
+            with patch.dict(os.environ, {"CVAT_URL": "http://cvat.local:5000"}):
+                self.assertEqual(cvat_host(), "http://cvat.local:5000")
+            with patch.dict(os.environ, {"CVAT_URL": "http://mixed.local:5000"}):
+                with self.assertRaises(ImporterError):
+                    cvat_host()
+
     def test_validate_dataset_and_class_order(self) -> None:
         labels = [{"name": "car", "color": "#2ecc40", "type": "rectangle", "attributes": []}]
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -79,7 +89,7 @@ class AutoImportPrelabelTest(unittest.TestCase):
         uploader.upload_files.assert_called_once_with(
             "http://localhost:8080/api/tasks/42/data/",
             image_files,
-            image_quality=70,
+            image_quality=95,
             sorting_method="predefined",
         )
         client.wait_for_completion.assert_called_once_with(
