@@ -17,6 +17,13 @@ only when complete. An interrupted run resumes from the cached model predictions
   python TV2_Prelabel/scripts/run_prelabel_round.py --round 0 --pull --device 0
   python TV2_Prelabel/scripts/run_prelabel_round.py --round 0 --limit 20   # quick trial, never published
 
+Rounds mined by the automated pipeline (pipeline/kernel_round.py on Kaggle) come with the
+predictions already made: next to selected_images.csv are predictions_main.json (new YOLO26n),
+predictions_aux.json (new RT-DETR-L) and predictions_old.json (the previous model). Then
+prelabel.py is skipped, the two new models are merged into the draft, and model_changes.py
+compares the old model with the new draft: model_changes.csv per image, and the changes are
+added to qc_candidates.csv so they become CVAT issues. --run-models ignores those files.
+
 DVC/Git publishing stays manual by default; --dvc-push runs `dvc add` + `dvc push` only.
 """
 from __future__ import annotations
@@ -52,6 +59,9 @@ REQUIRED_OUTPUTS = ("batch_r{n}.csv", "predictions.json", "predictions_merged.js
 # primary-model-only draft, not the merged labels, and must not reach CVAT by mistake.
 INTERMEDIATE_PATTERNS = ("predictions_r{n}_*.json", "r{n}_prelabel_yolo.zip",
                          "prelabel_report.md", "*.tmp")
+# Written by the Kaggle round beside selected_images.csv (pipeline/kernel_round.py).
+GIVEN_PREDICTIONS = {"main": "predictions_main.json", "aux": "predictions_aux.json", "old": "predictions_old.json"}
+MODEL_CHANGES = "model_changes.csv"
 
 
 class RoundError(RuntimeError):
@@ -75,6 +85,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Replace an existing published round (old copy is moved aside, not deleted)")
     parser.add_argument("--dvc-push", action="store_true",
                         help="After publishing: dvc add + dvc push -r team_storage (no Git actions)")
+    parser.add_argument("--run-models", action="store_true",
+                        help="Run prelabel.py even if the selection comes with Kaggle predictions")
     args = parser.parse_args(argv)
     if args.round < 0:
         parser.error("--round must be nonnegative")
@@ -87,6 +99,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                        else ROOT / "artifacts" / "prelabel" / f"round_{args.round}")
     if args.selection is None:
         args.selection = ROOT / "artifacts" / "hardcases" / f"round_{args.round}" / "selected_images.csv"
+    args.given = None
+    if args.round > 0 and not args.run_models:
+        given = {key: args.selection.parent / name for key, name in GIVEN_PREDICTIONS.items()}
+        present = [key for key, path in given.items() if path.is_file()]
+        if present and len(present) != len(given):
+            parser.error(f"{args.selection.parent} has only {present} of {list(given)} predictions; "
+                         "re-install the Kaggle round, or pass --run-models")
+        if present:
+            args.given = given
     return args
 
 
@@ -192,6 +213,8 @@ def request_fingerprint(args: argparse.Namespace, rows: list[dict[str, str]], co
         "config": config,
         "device": args.device or config.get("device"),
     }
+    if getattr(args, "given", None):  # a new Kaggle run must not resume an old build
+        request["given_predictions_sha256"] = {key: sha256(path) for key, path in args.given.items()}
     return json.loads(json.dumps(request))  # normalise (YAML int keys) so it compares equal on resume
 
 
@@ -238,6 +261,30 @@ def publish(stage: Path, output: Path, replace: bool, round_number: int) -> Path
 PrelabelStep = Callable[[list[str], Path], None]  # replaceable in tests (no model download)
 
 
+def use_given_predictions(given: dict[str, Path], rows: list[dict[str, str]], stage: Path) -> None:
+    """Kaggle already ran the models: check they cover exactly this round, then write
+    predictions.json in prelabel.py's format ({"models": {name: images}}) for merging."""
+    names = {row["image_id"] for row in rows}
+    loaded = {}
+    for key, path in given.items():
+        data = read_json(path)
+        images = data.get("images")
+        if not isinstance(images, dict) or set(images) != names:
+            have = set(images or {})
+            raise RoundError(f"{path.name}: predictions do not match the round's images "
+                             f"(missing {sorted(names - have)[:5]}, extra {sorted(have - names)[:5]})")
+        bad = [name for name, entry in images.items()
+               if not ({"w", "h", "boxes", "aux"} <= set(entry)) or entry["w"] <= 0 or entry["h"] <= 0]
+        if bad:
+            raise RoundError(f"{path.name}: entries without w/h/boxes/aux: {bad[:5]}")
+        loaded[key] = data
+    models = {f"new_{key}:{Path(str(loaded[key].get('model', key))).name}": loaded[key]["images"]
+              for key in ("main", "aux")}
+    (stage / "predictions.json").write_text(
+        json.dumps({"source": "kaggle_round", "models": models}, ensure_ascii=False), encoding="utf-8")
+    (stage / GIVEN_PREDICTIONS["old"]).write_text(json.dumps(loaded["old"], ensure_ascii=False), encoding="utf-8")
+
+
 def build_round(
     args: argparse.Namespace,
     rows: list[dict[str, str]],
@@ -256,30 +303,40 @@ def build_round(
     python = sys.executable
     started = time.time()
 
-    prelabel_command = [
-        python, str(SCRIPTS / "prelabel.py"), "--config", str(args.config),
-        "--manifest", str(batch), "--images-dir", str(images_dir), "--out", str(stage),
-        "--round", str(n), "--limit", "0",
-    ]
-    if args.device:
-        prelabel_command += ["--device", str(args.device)]
-    prelabel_step(prelabel_command, log)
+    given = getattr(args, "given", None)
+    if given:
+        use_given_predictions(given, rows, stage)
+    else:
+        prelabel_command = [
+            python, str(SCRIPTS / "prelabel.py"), "--config", str(args.config),
+            "--manifest", str(batch), "--images-dir", str(images_dir), "--out", str(stage),
+            "--round", str(n), "--limit", "0",
+        ]
+        if args.device:
+            prelabel_command += ["--device", str(args.device)]
+        prelabel_step(prelabel_command, log)
 
-    merge_command = [
-        python, str(SCRIPTS / "merge_predictions.py"), "--inputs", str(stage / "predictions.json"),
-        "--out", str(stage), "--write-labels", "--round", str(n),
+    draft_options = [
         "--conf-draft", str(config.get("conf_draft", 0.2)),
         "--rider-policy", str(config.get("rider_policy", "keep")),
         "--dedupe-iou", str(config.get("dedupe_iou", 0.6)),
         "--hood-y", str(config.get("hood_y", 1.0)),
     ]
     if config.get("conf_cls"):
-        merge_command += ["--conf-cls", str(config["conf_cls"])]
+        draft_options += ["--conf-cls", str(config["conf_cls"])]
+    merge_command = [
+        python, str(SCRIPTS / "merge_predictions.py"), "--inputs", str(stage / "predictions.json"),
+        "--out", str(stage), "--write-labels", "--round", str(n), *draft_options,
+    ]
     run(merge_command, log)
     run([python, str(SCRIPTS / "auto_qc.py"), "--labels-dir", str(stage / "labels"),
          "--images-dir", str(images_dir), "--batch-csv", str(batch),
          "--merged", str(stage / "predictions_merged.json"),
          "--out", str(stage / "qc_candidates.csv")], log)
+    if given:
+        run([python, str(SCRIPTS / "model_changes.py"), "--old", str(stage / GIVEN_PREDICTIONS["old"]),
+             "--merged", str(stage / "predictions_merged.json"), "--labels-dir", str(stage / "labels"),
+             "--qc", str(stage / "qc_candidates.csv"), "--out", str(stage / MODEL_CHANGES), *draft_options], log)
     run([python, str(SCRIPTS / "make_package.py"), "--images-dir", str(images_dir),
          "--labels-dir", str(stage / "labels"), "--batch-csv", str(batch),
          "--out", str(stage / PACKAGE_NAME)], log)
@@ -288,10 +345,18 @@ def build_round(
         for path in stage.glob(pattern.format(n=n)):
             path.unlink()
     summary = verify_package(stage, rows, n)
+    if given:
+        changes = read_csv(stage / MODEL_CHANGES)
+        if {row["image_id"] for row in changes} != {row["image_id"] for row in rows}:
+            raise RoundError(f"{MODEL_CHANGES} does not cover exactly the round's images")
+        changed = sum(int(row["changed"]) for row in changes)
+        summary["model_changes"] = {"images_changed": changed, "images_unchanged": len(changes) - changed}
     summary.update(
         round=n,
         trial=args.limit is not None,
-        source="all_released_seed" if n == 0 else f"tv5_selection:{args.selection.name}",
+        source=("all_released_seed" if n == 0 else
+                f"kaggle_round_predictions:{args.selection.parent.name}" if given else
+                f"tv5_selection:{args.selection.name}"),
         config=config,
         device=args.device or config.get("device"),
         seconds=round(time.time() - started, 1),

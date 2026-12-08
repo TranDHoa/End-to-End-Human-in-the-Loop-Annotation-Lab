@@ -164,6 +164,63 @@ class PrelabelRoundTest(unittest.TestCase):
             self.assertEqual(len(previous), 1)
             self.assertTrue((previous[0] / "prelabeled_dataset.zip").is_file())
 
+    def write_kaggle_round(self, folder: Path, names: list[str], old_boxes: dict, skip: str = "") -> Path:
+        """What pipeline/kernel_round.py leaves in artifacts/hardcases/round_N/."""
+        folder.mkdir(parents=True, exist_ok=True)
+        selection = folder / "selected_images.csv"
+        selection.write_text("image_id,group_id,reason,score\n"
+                             + "".join(f"{n},g,hard,0.9\n" for n in names), encoding="utf-8")
+        new = [dict(cls=0, conf=0.9, x1=10.0, y1=10.0, x2=40.0, y2=30.0),
+               dict(cls=3, conf=0.8, x1=50.0, y1=5.0, x2=60.0, y2=15.0)]
+        files = {"main": {n: new for n in names}, "aux": {n: new for n in names},
+                 "old": {n: old_boxes.get(n, new) for n in names}}
+        for key, per_image in files.items():
+            if key == skip:
+                continue
+            images = {n: dict(w=64, h=48, boxes=boxes, aux=[]) for n, boxes in per_image.items()}
+            (folder / R.GIVEN_PREDICTIONS[key]).write_text(json.dumps({"model": f"{key}.pt", "images": images}),
+                                                           encoding="utf-8")
+        return selection
+
+    def test_kaggle_predictions_skip_the_models_and_flag_model_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = self.make_dataset(root, rounds_released=1)
+            old = {"pool_b.jpg": [dict(cls=2, conf=0.9, x1=10.0, y1=10.0, x2=40.0, y2=30.0),  # truck -> car
+                                  dict(cls=5, conf=0.7, x1=0.0, y1=20.0, x2=8.0, y2=46.0)]}  # dropped
+            selection = self.write_kaggle_round(root / "hard" / "round_1", ["pool_a.jpg", "pool_b.jpg"], old)
+
+            def no_models(command, log):
+                raise AssertionError("prelabel.py must not run when Kaggle predictions are given")
+
+            output = self.run_round(root, dataset, "--round", "1", "--selection", str(selection), step=no_models)
+            changes = {row["image_id"]: row for row in R.read_csv(output / "model_changes.csv")}
+            self.assertEqual(changes["pool_a.jpg"]["changed"], "0")
+            self.assertEqual((changes["pool_b.jpg"]["class_changed"], changes["pool_b.jpg"]["new_model_dropped"],
+                              changes["pool_b.jpg"]["new_model_added"]), ("1", "1", "1"))
+            qc = R.read_csv(output / "qc_candidates.csv")
+            issues = {(row["image_id"], row["issue"]) for row in qc}
+            self.assertTrue({("pool_b.jpg", "class_changed"), ("pool_b.jpg", "new_model_dropped"),
+                             ("pool_b.jpg", "new_model_added")} <= issues)
+            self.assertFalse(any(image == "pool_a.jpg" and issue.startswith(("class_changed", "new_model"))
+                                 for image, issue in issues))
+            summary = json.loads((output / "prelabel_run.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["model_changes"], {"images_changed": 1, "images_unchanged": 1})
+            self.assertTrue(summary["source"].startswith("kaggle_round_predictions"))
+            self.assertTrue((output / "labels" / "pool_a.txt").read_text(encoding="utf-8").startswith("0 "))
+
+    def test_incomplete_kaggle_predictions_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = self.make_dataset(root, rounds_released=1)
+            selection = self.write_kaggle_round(root / "hard" / "round_1", ["pool_a.jpg", "pool_b.jpg"], {},
+                                                skip="old")
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                self.run_round(root, dataset, "--round", "1", "--selection", str(selection))
+            # --run-models ignores them and runs the TV2 models as before
+            output = self.run_round(root, dataset, "--round", "1", "--selection", str(selection), "--run-models")
+            self.assertFalse((output / "model_changes.csv").exists())
+
     def test_wrong_image_bytes_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
