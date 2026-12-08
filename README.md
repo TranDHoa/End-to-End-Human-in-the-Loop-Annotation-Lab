@@ -143,27 +143,93 @@ Import ảnh và pre-label vào CVAT, kiểm tra nhãn sai lớp, thiếu/thừa
 
 #### Tự động nhập gói TV2 vào CVAT (Windows)
 
-`TV3_CVAT_QC/scripts/auto_import_prelabel.py` theo dõi `origin/main`. Khi pointer
-`artifacts/prelabel/round_0.dvc` đổi sau khi PR của TV2 được merge, tool chạy
-`dvc pull`, kiểm tra gói YOLO và tạo một CVAT task mới kèm ảnh và pre-label trên CVAT
-local. Ảnh được chia thành các lô nhỏ khi gửi để hạn chế timeout ở CVAT local.
+`TV3_CVAT_QC/scripts/auto_import_prelabel.py` theo dõi `origin/main`. Với mỗi pointer
+`artifacts/prelabel/round_N.dvc` mới hoặc đổi hash sau khi PR của TV2 được merge, tool
+chạy `dvc pull`, kiểm tra gói YOLO và tạo một CVAT task `TV2 prelabel round_N <hash>`
+kèm ảnh và pre-label trên CVAT local. Ảnh được chia thành các lô nhỏ khi gửi để hạn chế
+timeout ở CVAT local. Nếu bước tải ảnh hoặc import nhãn lỗi, task dở được xóa để lần
+quét sau chạy lại sạch.
+
+Luồng QC của mỗi job (lead khai báo người trong `TV3_CVAT_QC/configs/qc_team.yaml`):
+
+```
+QC máy (auto_qc của TV2) → REVIEW: người trong `review` sửa nhãn nháp → QC: người trong `qc` kiểm tra
+                                  ↑                                         │ ổn → acceptance (xong)
+                                  └──────── không ổn: trả lại ──────────────┘
+```
+
+- QC máy: ảnh được sắp theo `qc_candidates.csv` (lỗi `high`, rồi `medium`, rồi `low`, rồi
+  ảnh không bị đánh dấu), và mỗi lỗi máy tìm thấy được gắn lên ảnh thành một *issue* CVAT
+  (`[auto-QC high] possible_missing_box (car)...`) đúng vị trí box, nên người review biết
+  chỗ cần xem. Lỗi cấp ảnh (ví dụ ảnh trống nhưng model thấy vật thể) phủ cả ảnh.
+- Task chia thành job `segment_size` ảnh (mặc định 50), ảnh giữ chất lượng
+  `image_quality` 95 để biển báo/đèn nhỏ vẫn đọc được.
+- Review: mỗi job giao cho người trong `review` đang còn ít ảnh mở nhất. Người review sửa
+  xong bấm `completed` → job tự sang `validation`, giao cho người QC.
+- QC: người trong `qc` ít việc nhất và khác người đã review job đó. Ổn thì bấm `completed`
+  (hoặc chuyển sang `acceptance`); không ổn thì đặt `rejected` (nên kèm issue chỉ chỗ sai)
+  → job tự quay về đúng người review, được đếm `returned_by_qc`, sửa xong lại sang QC.
+- `allow_self_review: true` chỉ dùng khi thử với một người. Để trống cả hai danh sách thì
+  job được tạo nhưng không giao. Giao tay trong CVAT ngoài các thời điểm trên được giữ nguyên.
+- `status` ghi `%LOCALAPPDATA%\TV3CvatImporter\stats\jobs.csv` (từng job: stage, người
+  review, người QC, ảnh bị máy đánh dấu, số issue của máy, số lần bị QC trả) và `people.csv`
+  (từng người: số job/ảnh review và QC, ảnh đã được chấp nhận, ảnh đang chờ họ, số lần bị
+  trả), và in tiến độ từng round kèm `ready_for_export` khi mọi job đã `acceptance`.
+
+Xuất nhãn sau QC (lead chạy khi `status` báo `ready_for_export=True`):
+
+```powershell
+python TV3_CVAT_QC/scripts/auto_import_prelabel.py export --round 0            # xuất, kiểm tra
+python TV3_CVAT_QC/scripts/auto_import_prelabel.py export --round 0 --dvc-push # + dvc add/push
+```
+
+- Từ chối nếu còn job chưa `acceptance`, hoặc round trên main đã đổi hash so với task CVAT
+  (task cũ). Xuất bằng định dạng `Ultralytics YOLO Detection 1.0`, không kèm ảnh; phiên bản
+  CVAT server được ghi vào báo cáo.
+- Kiểm tra theo đúng luật `validate_yolo` mà script 04 của TV1 dùng (box trong ảnh, không
+  trùng, class hợp lệ), thứ tự class khớp gói round, mỗi ảnh đúng một `.txt`. Ảnh CVAT không
+  xuất file được ghi file rỗng (ảnh đã duyệt không có đối tượng), nhưng chỉ khi tổng box xuất
+  ra bằng số box trong task, để file bị mất không bị coi nhầm là ảnh rỗng.
+- Kết quả dựng ở `artifacts/qc/round_N.building/` rồi mới đổi tên thành `round_N/`;
+  `--replace` giữ bản cũ ở `round_N.previous-<thời gian>`. Nội dung: `labels/`,
+  `selected.csv`, `cvat_export.zip`, `qc_diff_by_image.csv`, `qc_report.json` (người review/QC,
+  số lần bị trả, số box theo class, số box giữ nguyên/chỉnh/đổi class/xóa/thêm so với nhãn
+  nháp, tỷ lệ ảnh bị sửa trong nhóm máy đánh dấu và nhóm không bị đánh dấu).
+- `--dvc-push` chỉ chạy `dvc add` + `dvc push -r team_storage`; commit `artifacts/qc/round_N.dvc`
+  vẫn làm tay. Sau đó TV1 phát hành:
+  `python scripts/04_update_al_round.py --round N --selected artifacts/qc/round_N/selected.csv --labels artifacts/qc/round_N/labels`.
 Mặc định task được tạo độc lập; nếu đã có Project phù hợp, đặt `CVAT_PROJECT_ID`
 trong môi trường Windows để tạo task bên trong Project đó. Địa chỉ mặc định là
-`http://localhost:8080`; tool từ chối mọi CVAT_URL không trỏ tới loopback nên không
+`http://localhost:8080`; tool từ chối mọi CVAT_URL không trỏ tới loopback (tên host như
+`cvat.local` được chấp nhận chỉ khi nó phân giải toàn bộ về 127.0.0.1/::1) nên không
 gửi dữ liệu lên CVAT.ai hay máy chủ ngoài.
+
+Đã chạy thử trọn luồng (tạo task → issue QC máy → review → QC trả lại → review sửa →
+QC chấp nhận → export qua `validate_yolo` của TV1) trên CVAT **v2.82.0** cài bằng Docker,
+truy cập qua Traefik tại `http://cvat.local:5000` (`cvat.local` trỏ về `127.0.0.1` trong
+file hosts). Lưu ý:
+
+- Giữ `cvat-sdk` cùng phiên bản với CVAT server (`requirements.txt` ghim `2.82.0`); khi nâng
+  CVAT thì nâng SDK theo.
+- Username CVAT phải dài 5–150 ký tự, nên tên trong `qc_team.yaml` cũng vậy.
+- Tài khoản tạo token cho watcher là admin (cần quyền tạo task, xem user, đổi người
+  làm/stage của job, tạo issue).
 
 Thiết lập một lần trong PowerShell tại repo:
 
 ```powershell
+[Environment]::SetEnvironmentVariable("CVAT_URL", "http://cvat.local:5000", "User")  # cho cả Scheduled Task
+$env:CVAT_URL = "http://cvat.local:5000"
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py configure-token
 .\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py run-once
 .\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py install-task
+.\.venv\Scripts\python.exe TV3_CVAT_QC\scripts\auto_import_prelabel.py status
 ```
 
 `configure-token` nhập token ẩn và lưu vào Windows Credential Manager; không đưa
-token vào Git hoặc chia sẻ qua chat. `run-once` nhập gói hiện có và ghi nhận hash
-để tránh nhập lại. `install-task` khởi chạy watcher ngay và cài Scheduled Task
+token vào Git hoặc chia sẻ qua chat. `run-once` nhập các round chưa có và ghi nhận
+hash từng round để tránh nhập lại (trạng thái cũ chỉ có round 0 được tự chuyển đổi). `install-task` khởi chạy watcher ngay và cài Scheduled Task
 chạy watcher khi người dùng đăng nhập; máy cần
 đang bật, Google Drive Desktop đã mount, và repo phải ở branch `main` với working
 tree sạch. Log nằm trong `%LOCALAPPDATA%\TV3CvatImporter\watcher.log`.

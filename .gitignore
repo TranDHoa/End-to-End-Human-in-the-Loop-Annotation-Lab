@@ -52,3 +52,6 @@ __pycache__/
 /downloads/
 /handover/
 /dataset.building/
+# TV3 QC export: data goes through DVC (round_N.dvc is committed), never Git;
+# also covers round_N.building / .failed-* / .previous-* attempts.
+/artifacts/qc/round_*/
