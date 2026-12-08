@@ -1,0 +1,24 @@
+# Automated active-learning pipeline (pipeline/run_pipeline.py).
+# Humans only review and QC in CVAT; every other step runs from this file.
+
+pool:
+  shard_size: 10000        # pool images scored per round (~1.5 GB on Kaggle)
+  seed: 42                 # shards are deterministic for a given manifest and seed
+
+selection:                 # rounds >= 1
+  budget: 1000             # images sent to review + QC per round
+  control_fraction: 0.10   # random images from the same shard: unbiased error of the model on new data
+  context_cap: 0.40        # at most this share of the hard images from one (timeofday, weather)
+  weights:                 # score = weights x percentile rank within the shard
+    disagreement: 0.6      # trained YOLO26n vs trained RT-DETR-L
+    uncertainty: 0.4       # YOLO26n boxes with borderline confidence
+  match_iou: 0.5           # two boxes are the same object
+  min_conf: 0.25           # boxes below this are ignored by the disagreement signal
+  borderline: [0.25, 0.60] # YOLO26n confidence band counted as uncertain
+
+training:                  # TV4 on Kaggle, both models every round
+  main_model: yolo26n      # the project's model; metrics and reports are about this one
+  aux_model: rtdetr_l      # second opinion for disagreement only
+  epochs_first: 20         # round 0 (from pretrained weights)
+  epochs_next: 10          # later rounds continue from the previous round's checkpoint
+  imgsz: 640
