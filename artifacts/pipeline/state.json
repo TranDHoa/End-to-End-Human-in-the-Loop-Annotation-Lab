@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "round": 0,
+  "stage": "cvat_import",
+  "approved_exports": [],
+  "history": [
+    {
+      "round": 0,
+      "stage": "prelabel",
+      "at": "2026-12-09T22:52:56",
+      "images": 2000,
+      "qc_candidates": 2584,
+      "model_changes": null
+    }
+  ]
+}
