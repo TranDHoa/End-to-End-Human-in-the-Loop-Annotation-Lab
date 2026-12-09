@@ -17,8 +17,8 @@
 segment_size: 50        # images per job
 image_quality: 95       # CVAT chunk JPEG quality; keep high so small signs stay legible
 
-review: [review1]       # people who fix the draft, e.g. [an, binh, chi]
-qc: [qcuser1]           # people who check the fix, e.g. [lead, dung]
+review: [thuhuyen042,vandai042,duchanh042]       # people who fix the draft, e.g. [an, binh, chi]
+qc: [duchoa042,thuhuyen042]           # people who check the fix, e.g. [lead, dung]
 
 # One-person trial only: lets the same user review and QC a job. Keep false in production.
 allow_self_review: false
