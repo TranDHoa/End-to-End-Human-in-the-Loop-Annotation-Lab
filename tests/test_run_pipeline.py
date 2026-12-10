@@ -106,7 +106,8 @@ class LoopTest(unittest.TestCase):
 
     def test_a_loop_that_never_waits_is_stopped(self) -> None:
         with self.assertRaisesRegex(P.PipelineError, "without waiting"):
-            P.advance(P.new_state(), FakeSteps(), {"automation": {"auto_export": True}}, self.dir, max_steps=20)
+            P.advance(P.new_state(), FakeSteps(), {"automation": {"auto_export": True}, "stop": {"max_rounds": 99}},
+                      self.dir, max_steps=20)
 
     def auto(self, **stop) -> dict:
         return {"automation": {"auto_export": True}, "selection": {"budget": 100}, "stop": stop}

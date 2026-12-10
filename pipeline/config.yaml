@@ -2,11 +2,11 @@
 # Humans only review and QC in CVAT; every other step runs from this file.
 
 pool:
-  shard_size: 10000        # pool images scored per round (~1.5 GB on Kaggle)
+  shard_size: 3000         # pool images scored per round (~0.45 GB on Kaggle)
   seed: 42                 # shards are deterministic for a given manifest and seed
 
 selection:                 # rounds >= 1
-  budget: 1000             # images sent to review + QC per round
+  budget: 300              # images sent to review + QC per round (270 hard + 30 random)
   control_fraction: 0.10   # random images from the same shard: unbiased error of the model on new data
   context_cap: 0.40        # at most this share of the hard images from one (timeofday, weather)
   weights:                 # score = weights x percentile rank within the shard
@@ -27,7 +27,7 @@ training:                  # TV4 on Kaggle, both models every round
   imgsz: 640
 
 stop:                      # pipeline/stopping.py; checked after every round is trained
-  max_rounds: 5            # rounds 0..4 at most; the last one trains but picks no next round
+  max_rounds: 3            # rounds 0..2 at most (deadline 13/12); the last one trains but picks no next round
   min_gain: 0.005          # YOLO26n val mAP50-95 gain that still counts as progress
   patience: 2              # stop when that many rounds in a row each gained less than min_gain
   target_map50_95: null    # e.g. 0.35: stop as soon as val mAP50-95 reaches it; null = off

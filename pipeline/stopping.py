@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-DEFAULTS: dict[str, Any] = {"max_rounds": 5, "min_gain": 0.005, "patience": 2, "target_map50_95": None}
+DEFAULTS: dict[str, Any] = {"max_rounds": 3, "min_gain": 0.005, "patience": 2, "target_map50_95": None}
 
 
 def settings(cfg: dict[str, Any]) -> dict[str, Any]:

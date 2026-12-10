@@ -36,6 +36,8 @@ import argparse
 import csv
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -299,6 +301,28 @@ def use_given_predictions(given: dict[str, Path], rows: list[dict[str, str]], st
                                                       encoding="utf-8")
 
 
+def round_images_dir(dataset_root: Path, rows: list[dict[str, str]], n: int) -> Path:
+    """The folder of the round's images. A resized seed (scripts/05_resize_seed.py) also
+    holds pool images: then all of them are linked into one folder outside the artifact."""
+    default = dataset_root / ("train_seed" if n == 0 else "pool") / "images"
+    sources = {row["image_id"]: dataset_root / row["image_path"] for row in rows}
+    missing = [name for name, path in sources.items() if not path.is_file()]
+    if missing:
+        raise RoundError(f"{len(missing)} images missing (use --pull): {missing[:5]}")
+    if all(path.parent == default for path in sources.values()):
+        return default
+    gathered = dataset_root.parent / ".work" / f"prelabel_images_r{n}"
+    if gathered.exists():
+        shutil.rmtree(gathered)
+    gathered.mkdir(parents=True)
+    for name, path in sources.items():
+        try:
+            os.link(path, gathered / name)
+        except OSError:
+            shutil.copy2(path, gathered / name)
+    return gathered
+
+
 def build_round(
     args: argparse.Namespace,
     rows: list[dict[str, str]],
@@ -307,10 +331,7 @@ def build_round(
     prelabel_step: PrelabelStep = run,
 ) -> dict[str, Any]:
     n = args.round
-    images_dir = args.dataset_root / ("train_seed" if n == 0 else "pool") / "images"
-    missing = [row["image_id"] for row in rows if not (images_dir / row["image_id"]).is_file()]
-    if missing:
-        raise RoundError(f"{len(missing)} images missing under {images_dir} (use --pull): {missing[:5]}")
+    images_dir = round_images_dir(args.dataset_root, rows, n)
     batch = stage / f"batch_r{n}.csv"
     write_batch(rows, batch, n)
     log = stage / "steps.log"

@@ -37,7 +37,7 @@ class KaggleRoundTest(unittest.TestCase):
         self.assertEqual(k["weights"], {"main": "yolo26n.pt", "aux": "rtdetr-l.pt", "old": "yolo26n.pt"})
         self.assertTrue(k["old_model"]["coco"])
         self.assertEqual(k["epochs"], cfg["training"]["epochs_first"])
-        self.assertEqual(k["selection"]["budget"], 1000)
+        self.assertEqual(k["selection"]["budget"], cfg["selection"]["budget"])
         later = R.kernel_config(3, cfg, has_previous=True)
         self.assertEqual(later["weights"]["old"], later["weights"]["main"])
         self.assertFalse(later["old_model"]["coco"])
