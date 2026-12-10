@@ -6,6 +6,7 @@ Hướng dẫn sử dụng cho nhóm 5 thành viên. Dự án sử dụng GitHub
 
 - GitHub: https://github.com/TranDHoa/End-to-End-Human-in-the-Loop-Annotation-Lab
 - Google Drive của nhóm: https://drive.google.com/drive/folders/1XFNF0XeK9Etuhw58vTPwlxjfh2veIuWb?usp=sharing
+- Google Drive 2K ảnh: https://drive.google.com/drive/folders/1B0Xt-qGYysiWKbCEvhTPKXm5h7j-8XMa?usp=drive_link
 - Phiên bản dữ liệu gốc: `data-v1.0.0`.
 - Commit dữ liệu gốc: `a455c6d55874c123ed9d9bb7532eef81a90ceb49`.
 - Môi trường đã sử dụng: Windows, PowerShell, Python 3.12.10, Git 2.56.0.windows.4, DVC 3.67.1.
