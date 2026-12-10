@@ -89,6 +89,8 @@ def kaggle_command(*arguments: str) -> subprocess.CompletedProcess[str]:
             cwd=PROJECT_ROOT,
             check=True,
             text=True,
+            encoding="utf-8",  # the CLI prints UTF-8; Windows' default code page cannot decode it
+            errors="replace",
             capture_output=True,
         )
     except FileNotFoundError as exc:

@@ -40,7 +40,7 @@ automation:                # pipeline/run_pipeline.py
   dvc_push: true           # dvc push -r team_storage after every step: the team's labels are backed up
                            # off this disk. If the push fails the step is not done and is retried.
   git_commit: true         # commit the DVC pointers of every step on main (no push)
-  kaggle_dataset: ""       # private Kaggle dataset owner/slug (must exist)
-  kaggle_kernel: ""        # Kaggle kernel owner/slug
-  kaggle_upload_confirmed: false  # the lead's consent to upload; privacy itself is checked with the
+  kaggle_dataset: "thinhnguyen005/al-pipeline-data"     # private Kaggle dataset owner/slug (must exist)
+  kaggle_kernel: "thinhnguyen005/al-pipeline-kernel"    # Kaggle kernel owner/slug
+  kaggle_upload_confirmed: true   # the lead's consent to upload; privacy itself is checked with the
                                   # Kaggle API before every upload (isPrivate must be true)

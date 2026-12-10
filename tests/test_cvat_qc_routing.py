@@ -150,7 +150,9 @@ class TeamTest(unittest.TestCase):
             config = A.load_team_config(path)
             self.assertEqual((config["segment_size"], config["image_quality"], config["qc"]), (20, 95, ["lead"]))
         shipped = A.load_team_config(PROJECT / "TV3_CVAT_QC" / "configs" / "qc_team.yaml")
-        self.assertEqual((shipped["image_quality"], shipped["review"], shipped["qc"]), (95, [], []))
+        # the team for the real run: both lists filled, and it passed the rules above when loaded
+        self.assertEqual(shipped["image_quality"], 95)
+        self.assertTrue(shipped["review"] and shipped["qc"])
 
 
 class RoutingAndStatusTest(unittest.TestCase):
