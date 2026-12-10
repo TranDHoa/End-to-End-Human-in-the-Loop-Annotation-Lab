@@ -1,0 +1,40 @@
+# Read by Streamlit because it sits next to app.py (script-level config), wherever it is run from.
+
+[server]
+address = "127.0.0.1"   # the lead's machine only: never the LAN or the Cloudflare tunnel
+port = 8501
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"   # no Deploy button or developer menu
+
+# Light, Windows-like look; Segoe UI is already on every Windows machine (no web fonts fetched).
+[theme]
+base = "light"
+primaryColor = "#0067C0"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6FA"
+codeBackgroundColor = "#F3F6FA"
+textColor = "#1A1A1A"
+linkColor = "#0067C0"
+borderColor = "#DDE3EA"
+showSidebarBorder = false
+baseRadius = "8px"
+buttonRadius = "8px"
+font = "'Segoe UI', sans-serif"
+codeFont = "Consolas, monospace"
+codeTextColor = "#1A1A1A"
+baseFontSize = 15
+headingFontSizes = ["30px", "22px", "18px", "16px", "14px", "12px"]
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 600
+paddingTop = "1rem"
+paddingBottom = "2rem"
+linkUnderline = false
+# colour-blind-checked order (blue, orange, aqua, yellow, magenta, green, violet, red)
+chartCategoricalColors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+dataframeBorderColor = "#DDE3EA"
+dataframeHeaderBackgroundColor = "#EEF3F9"

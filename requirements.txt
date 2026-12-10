@@ -4,3 +4,4 @@ tqdm>=4.66,<5
 dvc>=3.60,<4
 cvat-sdk==2.82.0  # keep equal to the CVAT server version (tested against server 2.82.0)
 keyring>=25,<26
+streamlit>=1.68,<2  # pipeline/dashboard (lead's machine only)
