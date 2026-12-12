@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>Active learning BDD100K · Demo G05</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --panel: #f3f6fa; --line: #dde3ea; --text: #1a1a1a; --muted: #5b6573; --accent: #0067c0;
+  --blue: #257de0; --orange: #f47230; --aqua: #00b894; --yellow: #f2a600; --pink: #ee7fac; --violet: #6a4ce2;
+  --green: #0a7d1e; --red: #c9302c; --gray: #8a939e; --radius: 8px;
+}
+* { box-sizing: border-box; }
+html { -webkit-tap-highlight-color: rgba(0, 103, 192, .15); }
+@media (pointer: fine) { html { overscroll-behavior: none; } }
+body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg); touch-action: manipulation; }
+h1, h2, h3 { margin: 0; text-wrap: balance; line-height: 1.25; }
+h1 { font-size: 19px; } h2 { font-size: 22px; scroll-margin-top: 120px; } h3 { font-size: 15px; }
+p { margin: 0; }
+.num, td, .kpi b { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: 8px; top: -40px; background: var(--accent); color: #fff; padding: 6px 12px; border-radius: var(--radius); z-index: 10; }
+.skip:focus-visible { top: 8px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* header + nav */
+.top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 12px; padding: 10px 24px; flex-wrap: wrap; }
+.bar .grow { flex: 1; min-width: 0; }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tag.measured { background: #e3f4e6; color: #0a5e18; }
+.tag.trial { background: #ece8fb; color: #4b32b5; }
+.tag.estimate { background: #fff1d6; color: #7a4f00; }
+nav ul { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0 16px; overflow-x: auto; }
+nav a { display: block; padding: 10px 14px; color: var(--muted); text-decoration: none; font-weight: 600; border-bottom: 3px solid transparent; white-space: nowrap; transition: color .15s, border-color .15s; }
+nav a:hover { color: var(--text); }
+nav a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+button, .btn { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 6px 14px; border-radius: var(--radius); cursor: pointer; transition: background-color .15s, border-color .15s; }
+button:hover { background: var(--panel); border-color: #b9c3cf; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { background: #00559f; }
+button:disabled { opacity: .6; cursor: progress; }
+
+/* layout */
+main { padding: 20px 24px 48px; max-width: 1500px; margin: 0 auto; }
+section[hidden] { display: none; }
+.head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.head p { flex: 1 1 420px; max-width: 72ch; font-size: 14px; }
+.grid { display: grid; gap: 16px; }
+.g2 { grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 16px; }
+.card { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: var(--bg); min-width: 0; }
+.card h3 { margin-bottom: 4px; }
+.card > .muted { font-size: 13px; margin-bottom: 8px; max-width: 80ch; }
+.kpi { display: flex; flex-direction: column; gap: 2px; }
+.kpi span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.kpi b { font-size: 28px; font-weight: 600; line-height: 1.2; }
+.kpi small { font-size: 13px; }
+.up { color: var(--green); } .down { color: var(--red); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.seg button { border: 0; border-radius: 0; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.alert { border-left: 4px solid var(--yellow); background: #fff8e6; padding: 10px 14px; border-radius: 0 var(--radius) var(--radius) 0; margin-bottom: 12px; }
+.alert.ok { border-color: var(--green); background: #eaf6ec; }
+.alert.err { border-color: var(--red); background: #fdecec; }
+.empty { padding: 24px; text-align: center; color: var(--muted); background: var(--panel); border-radius: var(--radius); }
+.error { color: var(--red); font-weight: 600; }
+
+/* stages */
+.stages { display: flex; list-style: none; padding: 0; margin: 8px 0 12px; gap: 6px; flex-wrap: wrap; }
+.stages li { flex: 1 1 130px; padding: 8px 10px; border-radius: var(--radius); background: var(--panel); border-top: 4px solid var(--gray); font-size: 13px; }
+.stages li b { display: block; font-size: 14px; }
+.stages .done { border-color: var(--green); } .stages .running { border-color: var(--blue); }
+.stages .human { border-color: var(--yellow); background: #fff8e6; } .stages .error { border-color: var(--red); }
+.stages .idle { border-color: var(--orange); }
+ul.plain { margin: 0; padding-left: 18px; }
+
+/* tables */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+th { background: #eef3f9; font-weight: 600; }
+
+/* charts */
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { font: 12px "Segoe UI", system-ui, sans-serif; fill: var(--muted); }
+.chart .lbl { fill: var(--text); font-weight: 600; }
+.chart .grid line { stroke: #eceff3; }
+.chart .axis { stroke: #c3cad3; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-bottom: 4px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.legend i.dash { background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px) !important; height: 3px; vertical-align: 3px; }
+#tip { position: fixed; pointer-events: none; background: #1a1a1a; color: #fff; font-size: 13px; padding: 6px 10px; border-radius: 6px; z-index: 20; max-width: 280px; opacity: 0; transition: opacity .1s; }
+#tip.on { opacity: 1; }
+
+/* images with boxes */
+.shot { position: relative; background: #0d1117; border-radius: 6px; overflow: hidden; }
+.shot img { display: block; width: 100%; height: auto; }
+.shot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.shot rect.b { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2; }
+.shot rect.b.dash { stroke-dasharray: 6 4; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-size: 13px; line-height: 1.4; color: var(--muted); padding-top: 6px; overflow-wrap: anywhere; }
+figcaption b { color: var(--text); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 12px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.gallery button { padding: 0; border: 0; background: none; display: block; width: 100%; text-align: left; font-weight: 400; }
+.gallery button:hover .shot { outline: 2px solid var(--accent); }
+
+/* edits: list + viewer */
+.edits { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .edits { grid-template-columns: 1fr; } .g2 { grid-template-columns: 1fr; } }
+#editView { position: sticky; top: 120px; }
+.list { max-height: 72vh; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--radius); }
+.list button { display: flex; width: 100%; justify-content: space-between; gap: 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-weight: 400; text-align: left; content-visibility: auto; contain-intrinsic-size: auto 38px; }
+.list button span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list button[aria-current="true"] { background: #e6f0fa; font-weight: 600; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; }
+.chip i { width: 14px; height: 3px; display: inline-block; }
+
+/* try model form */
+form.try { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 24px; align-items: start; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend, label.t { font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px; }
+.opts { display: flex; gap: 6px; flex-wrap: wrap; }
+.opts label { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.opts label:has(input:checked) { border-color: var(--accent); background: #e6f0fa; }
+.opts label.pick { font-weight: 600; background: var(--bg); }
+.opts label.pick:hover { background: var(--panel); }
+.opts label.pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+select, input[type="file"] { font: inherit; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+dialog { border: 0; border-radius: var(--radius); padding: 16px; max-width: min(1200px, 94vw); width: 100%; overscroll-behavior: contain; }
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 12px; }
+details.how { font-size: 13px; color: var(--muted); margin: -6px 0 14px; max-width: 90ch; }
+details.how summary { cursor: pointer; color: var(--accent); font-weight: 600; width: max-content; }
+details.how p { margin-top: 6px; }
+.note { font-size: 14px; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="top">
+  <div class="bar">
+    <div class="grow">
+      <h1>Active learning gán nhãn BDD100K</h1>
+      <p class="muted" id="sub">G05 · A-042 · 6 lớp xe, biển báo, đèn, người đi bộ</p>
+    </div>
+    <span id="source" class="tag measured">Đo thực tế</span>
+    <span id="status" class="tag" aria-live="polite">Đang tải…</span>
+    <button type="button" id="reload">Làm mới</button>
+  </div>
+  <nav aria-label="Màn hình demo">
+    <ul>
+      <li><a href="#tong-quan">1. Tổng quan</a></li>
+      <li><a href="#nguoi-sua">2. Người đã sửa gì</a></li>
+      <li><a href="#ca-kho">3. Ca khó</a></li>
+      <li><a href="#thu-model">4. Thử model</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main" tabindex="-1">
+  <!-- 1 ---------------------------------------------------------------- -->
+  <section id="view-tong-quan" aria-labelledby="h-overview" hidden>
+    <div class="head">
+      <h2 id="h-overview">Tổng quan</h2>
+      <p class="muted">Máy gán nhãn → người sửa → train → chọn ảnh khó → lặp lại. Điểm chấm trên tập val 300 ảnh.</p>
+    </div>
+    <div class="grid kpis" id="kpis"></div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 id="loopTitle">Vòng lặp</h3>
+      <ol class="stages" id="stages" aria-label="Các bước của round hiện tại"></ol>
+      <div id="action"></div>
+      <div id="stopRule"></div>
+    </div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card">
+        <h3>mAP50-95 qua từng round</h3>
+        <p class="muted">YOLO26n là model nộp. RT-DETR-L chỉ dùng để tìm ảnh khó.</p>
+        <div id="mapChart"></div>
+      </div>
+      <div class="card">
+        <h3 id="classTitle">AP50-95 từng lớp</h3>
+        <p class="muted">YOLO26n, trước và sau active learning.</p>
+        <div id="classChart"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Từng round</h3>
+      <div class="scroll" id="roundTable"></div>
+    </div>
+  </section>
+
+  <!-- 2 ---------------------------------------------------------------- -->
+  <section id="view-nguoi-sua" aria-labelledby="h-edits" hidden>
+    <div class="head">
+      <h2 id="h-edits">Người đã sửa gì</h2>
+      <p class="muted">Nhãn máy đề xuất so với nhãn sau QC.</p>
+    </div>
+    <details class="how"><summary>Cách so khớp</summary><p>Hai box là cùng vật khi IoU ≥ 0,5; giữ nguyên khi IoU ≥ 0,9. Cùng luật với bước export của TV3.</p></details>
+    <div class="card" style="margin-bottom:16px">
+      <h3>Người xử lý box của máy ra sao</h3>
+      <div id="editShare"></div>
+    </div>
+    <div class="row"><span class="muted" id="editRoundLabel">Round</span><div class="seg" role="group" aria-labelledby="editRoundLabel" id="editRounds"></div><span class="muted" id="editInfo"></span><label class="chip"><input type="checkbox" id="editLabels"> Hiện chữ</label></div>
+    <div class="edits">
+      <div>
+        <p class="muted" id="listLabel" style="margin-bottom:6px;font-size:13px">Sửa nhiều nhất lên đầu</p>
+        <div class="list" id="editList" role="list" aria-labelledby="listLabel"></div>
+      </div>
+      <div id="editView"><div class="empty">Chọn một ảnh bên trái.</div></div>
+    </div>
+  </section>
+
+  <!-- 3 ---------------------------------------------------------------- -->
+  <section id="view-ca-kho" aria-labelledby="h-hard" hidden>
+    <div class="head">
+      <h2 id="h-hard">Ca khó</h2>
+      <p class="muted">Ảnh hai model bất đồng hoặc không chắc được đưa cho người gán trước.</p>
+    </div>
+    <details class="how"><summary>Cách tính điểm</summary><p>Điểm = 0,6 × hạng(bất đồng giữa YOLO26n và RT-DETR-L) + 0,4 × hạng(box conf 0,25–0,6). Mỗi round lấy 90 ảnh điểm cao nhất (mỗi bối cảnh ≤ 40%) và 10 ảnh ngẫu nhiên làm đối chứng.</p></details>
+    <div class="row"><span class="muted" id="hardRoundLabel">Chọn cho</span><div class="seg" role="group" aria-labelledby="hardRoundLabel" id="hardRounds"></div><span class="muted" id="hardBy"></span></div>
+    <div class="grid kpis" id="hardKpis"></div>
+    <div class="grid" style="margin-bottom:16px">
+      <div class="card">
+        <h3>Ảnh nào được chọn</h3>
+        <p class="muted">Mỗi chấm là một ảnh. Phải: bất đồng nhiều. Trên: không chắc nhiều.</p>
+        <div id="scatter"></div>
+      </div>
+      <div class="card">
+        <h3>Ảnh được chọn</h3>
+        <div class="row" style="margin:6px 0">
+          <div class="seg" role="group" aria-label="Nhóm ảnh" id="hardGroup">
+            <button type="button" data-g="hard" aria-pressed="true">Ảnh khó</button>
+            <button type="button" data-g="random" aria-pressed="false">Ngẫu nhiên</button>
+          </div>
+        </div>
+        <div class="legend"><span><i style="background:var(--blue)"></i>YOLO26n</span><span style="color:var(--orange)"><i class="dash"></i><span style="color:var(--text)">RT-DETR-L</span></span><span class="muted">conf ≥ 0,25 · bấm để phóng to</span></div>
+        <div class="gallery" id="gallery"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 ---------------------------------------------------------------- -->
+  <section id="view-thu-model" aria-labelledby="h-try" hidden>
+    <div class="head">
+      <h2 id="h-try">Thử model</h2>
+      <p class="muted">So model các round trên cùng ảnh. Chạy trên CPU, 640 px.</p>
+    </div>
+    <form class="try card" id="tryForm" novalidate>
+      <fieldset><legend>Model</legend>
+        <div class="opts">
+          <label><input type="radio" name="model" value="main" checked> YOLO26n</label>
+          <label><input type="radio" name="model" value="aux"> RT-DETR-L</label>
+        </div>
+      </fieldset>
+      <fieldset><legend>Round</legend><div class="opts" id="tryRounds"></div></fieldset>
+      <div>
+        <label class="t" for="tryConf">Ngưỡng conf: <output id="confOut" for="tryConf">0,20</output></label>
+        <input type="range" id="tryConf" name="conf" min="0.05" max="0.9" step="0.05" value="0.2">
+      </div>
+      <fieldset><legend>Ảnh</legend>
+        <div class="opts">
+          <label><input type="radio" name="src" value="sample" checked> Ảnh val</label>
+          <label><input type="radio" name="src" value="upload"> Ảnh của bạn</label>
+        </div>
+      </fieldset>
+      <div id="sampleBox"><label class="t" for="trySample">Ảnh val</label><select id="trySample" name="sample" autocomplete="off"></select></div>
+      <div id="uploadBox" hidden>
+        <span class="t" id="pickLabel">JPG/PNG, tối đa 50 ảnh</span>
+        <div class="opts" role="group" aria-labelledby="pickLabel">
+          <label class="pick"><input type="file" id="tryFiles" class="sr-only" accept="image/jpeg,image/png" multiple>Chọn ảnh…</label>
+          <label class="pick"><input type="file" id="tryFolder" class="sr-only" webkitdirectory directory>Chọn thư mục…</label>
+        </div>
+        <p class="muted" id="pickInfo" aria-live="polite" style="font-size:13px;margin-top:4px">Chưa chọn ảnh nào.</p>
+      </div>
+      <div class="opts"><button type="submit" class="primary" id="tryRun">Chạy model</button><button type="button" id="tryStop" hidden>Dừng</button></div>
+      <p class="error" id="tryError" role="alert" style="grid-column:1/-1"></p>
+    </form>
+    <p id="tryProgress" class="muted" aria-live="polite" style="margin-top:12px"></p>
+    <div id="trySummary"></div>
+    <div class="grid" id="tryOut" style="margin-top:16px"><div class="empty">Chọn round và ảnh, rồi bấm “Chạy model”.</div></div>
+  </section>
+</main>
+
+<dialog id="zoom" aria-labelledby="zoomTitle">
+  <header><h3 id="zoomTitle"></h3><button type="button" id="zoomClose">Đóng</button></header>
+  <div id="zoomBody"></div>
+</dialog>
+<div id="tip" role="tooltip"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const NF = new Intl.NumberFormat("vi-VN");
+const F = (d) => new Intl.NumberFormat("vi-VN", { minimumFractionDigits: d, maximumFractionDigits: d });
+const f4 = F(4), f3 = F(3), f2 = F(2);
+const pct = new Intl.NumberFormat("vi-VN", { style: "percent", maximumFractionDigits: 0 });
+const TIME = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+const CLASS_VI = ["ô tô", "xe buýt", "xe tải", "biển báo", "đèn giao thông", "người đi bộ"];
+const CLASS_COLOR = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"];
+const KINDS = {
+  unchanged: { name: "Giữ nguyên", color: "#8a939e", ink: "#1a1a1a" },
+  adjusted: { name: "Chỉnh khung", color: "#257de0", ink: "#fff" },
+  class_changed: { name: "Đổi lớp", color: "#f2a600", ink: "#1a1a1a" },
+  removed: { name: "Xoá", color: "#c9302c", ink: "#fff", dash: true },
+  added: { name: "Người thêm", color: "#0a7d1e", ink: "#fff" },
+};
+const STATUS = { done: "xong", running: "đang chạy", human: "chờ người", error: "lỗi", idle: "chờ lệnh", pending: "chưa tới" };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SVGNS = "http://www.w3.org/2000/svg";
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Lỗi máy chủ ${res.status}. Bấm “Làm mới” để thử lại.`);
+  return body;
+}
+
+/* ---------- routing: #view?key=value keeps the screen, round and image in the URL ---------- */
+const VIEWS = ["tong-quan", "nguoi-sua", "ca-kho", "thu-model"];
+function route() {
+  const [view, query] = location.hash.slice(1).split("?");
+  return { view: VIEWS.includes(view) ? view : "tong-quan", q: new URLSearchParams(query || "") };
+}
+function setRoute(view, params) {
+  const q = new URLSearchParams(params).toString();
+  history.replaceState(null, "", `#${view}${q ? "?" + q : ""}`);
+}
+const loaded = {};
+function show() {
+  const { view, q } = route();
+  for (const v of VIEWS) $(`#view-${v}`).hidden = v !== view;
+  document.querySelectorAll("nav a").forEach((a) => a.toggleAttribute("aria-current", a.getAttribute("href") === `#${view}`));
+  document.querySelectorAll("nav a[aria-current]").forEach((a) => a.setAttribute("aria-current", "page"));
+  getSummary().catch((e) => { $("#status").textContent = "Không đọc được trạng thái"; $("#status").title = e.message; });
+  if (view === "tong-quan") loadOverview();
+  if (view === "nguoi-sua") loadEdits(q.get("r"), q.get("img"));
+  if (view === "ca-kho") loadHard(q.get("r"), q.get("g"));
+  if (view === "thu-model" && !loaded.models) loadModels();
+}
+addEventListener("hashchange", show);
+$("#reload").addEventListener("click", () => { for (const k in loaded) delete loaded[k]; show(); });
+
+/* ---------- tooltip ---------- */
+const tip = $("#tip");
+function tipOn(evt, html) {
+  tip.innerHTML = html; tip.classList.add("on");
+  const x = Math.min(evt.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = `${x}px`; tip.style.top = `${evt.clientY + 14}px`;
+}
+const tipOff = () => tip.classList.remove("on");
+
+/* ---------- small SVG charts ---------- */
+const widthOf = (host) => Math.max(host.clientWidth || 620, 320);
+function svg(w, h, label) {
+  const el = document.createElementNS(SVGNS, "svg");
+  el.setAttribute("viewBox", `0 0 ${w} ${h}`); el.setAttribute("class", "chart");
+  el.setAttribute("role", "img"); el.setAttribute("aria-label", label);
+  return el;
+}
+function add(parent, tag, attrs, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  if (text != null) el.textContent = text;
+  parent.appendChild(el);
+  return el;
+}
+function niceMax(v) { const s = Math.pow(10, Math.floor(Math.log10(v || 1))); return Math.ceil(v / s * 2) / 2 * s; }
+function legend(items) {
+  return `<div class="legend">${items.map(([c, n]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join("")}</div>`;
+}
+
+function lineChart(host, xs, series, { label, fmt, mark }) {
+  const W = widthOf(host), H = 280, L = 48, R = 48, T = 20, B = 32, PAD = 28;
+  const vals = series.flatMap((s) => s.values).filter((v) => v != null);
+  const ymax = niceMax(Math.max(...vals) * 1.15), step = (W - L - R - 2 * PAD) / Math.max(xs.length - 1, 1);
+  const X = (i) => L + PAD + (xs.length === 1 ? (W - L - R - 2 * PAD) / 2 : i * step), Y = (v) => T + (H - T - B) * (1 - v / ymax);
+  const el = svg(W, H, label), g = add(el, "g", { class: "grid" });
+  for (let i = 0; i <= 4; i++) {
+    const v = ymax * i / 4;
+    add(g, "line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v) });
+    add(el, "text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, f2.format(v));
+  }
+  add(el, "line", { class: "axis", x1: L, x2: W - R, y1: H - B, y2: H - B });
+  xs.forEach((x, i) => add(el, "text", { x: X(i), y: H - B + 18, "text-anchor": "middle" }, `Round ${x}`));
+  if (mark != null) {
+    const i = xs.indexOf(mark);
+    if (i >= 0) {
+      add(el, "line", { x1: X(i), x2: X(i), y1: T, y2: H - B, stroke: "#9aa3ad", "stroke-dasharray": "4 4" });
+      add(el, "text", { x: X(i) - 6, y: T - 6, "text-anchor": "end" }, "round tốt nhất");
+    }
+  }
+  for (const s of series) {
+    const pts = s.values.map((v, i) => (v == null ? null : [X(i), Y(v)])).filter(Boolean);
+    add(el, "polyline", { points: pts.map((p) => p.join(",")).join(" "), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" });
+    s.values.forEach((v, i) => {
+      if (v == null) return;
+      add(el, "circle", { cx: X(i), cy: Y(v), r: 4.5, fill: s.color, stroke: "#fff", "stroke-width": 2 });
+      if (s.labels) add(el, "text", { class: "lbl", x: X(i), y: Y(v) - 10, "text-anchor": "middle" }, fmt(v));
+    });
+  }
+  xs.forEach((x, i) => {
+    const hw = xs.length === 1 ? 80 : step;
+    const hit = add(el, "rect", { x: X(i) - hw / 2, y: T, width: hw, height: H - T - B, fill: "transparent" });
+    hit.addEventListener("pointermove", (e) => tipOn(e, `<b>Round ${x}</b><br>${series.map((s) => `${esc(s.name)}: ${s.values[i] == null ? "—" : fmt(s.values[i])}`).join("<br>")}`));
+    hit.addEventListener("pointerleave", tipOff);
+  });
+  host.innerHTML = legend(series.map((s) => [s.color, s.name]));
+  host.appendChild(el);
+}
+
+function hbars(host, rows, series, { label, fmt }) {
+  const W = widthOf(host), rowH = 18 * series.length + 14, L = 120, R = 56, T = 4, H = T + rows.length * rowH + 4;
+  const xmax = niceMax(Math.max(...rows.flatMap((r) => series.map((s) => r[s.key]))) * 1.05);
+  const el = svg(W, H, label);
+  rows.forEach((r, i) => {
+    const y0 = T + i * rowH;
+    add(el, "text", { x: L - 8, y: y0 + rowH / 2 + 2, "text-anchor": "end", class: "lbl" }, r.name);
+    series.forEach((s, j) => {
+      const y = y0 + 6 + j * 18, w = (W - L - R) * r[s.key] / xmax;
+      const bar = add(el, "rect", { x: L, y, width: Math.max(w, 1), height: 15, rx: 4, fill: s.color });
+      add(el, "text", { x: L + w + 5, y: y + 12 }, fmt(r[s.key]));
+      bar.addEventListener("pointermove", (e) => tipOn(e, `<b>${esc(r.name)}</b><br>${esc(s.name)}: ${fmt(r[s.key])}`));
+      bar.addEventListener("pointerleave", tipOff);
+    });
+  });
+  host.innerHTML = legend(series.map((s) => [s.color, s.name]));
+  host.appendChild(el);
+}
+
+function shareBars(host, rows) {
+  const W = widthOf(host), rowH = 30, L = 70, R = 10, H = rows.length * rowH + 6, keys = Object.keys(KINDS);
+  const el = svg(W, H, "Tỉ lệ box giữ nguyên, chỉnh, đổi lớp, xoá và người thêm ở mỗi round");
+  rows.forEach((r, i) => {
+    const total = keys.reduce((a, k) => a + (r.edits[k] || 0), 0) || 1;
+    let x = L;
+    const y = 3 + i * rowH;
+    add(el, "text", { x: L - 8, y: y + 17, "text-anchor": "end", class: "lbl" }, `Round ${r.round}`);
+    for (const k of keys) {
+      const w = (W - L - R) * (r.edits[k] || 0) / total;
+      if (w <= 0) continue;
+      const seg = add(el, "rect", { x, y, width: Math.max(w - 2, 0.5), height: 22, fill: KINDS[k].color });
+      if (w > 36) add(el, "text", { x: x + w / 2 - 1, y: y + 15, "text-anchor": "middle", fill: KINDS[k].ink, style: `fill:${KINDS[k].ink}` }, pct.format((r.edits[k] || 0) / total));
+      seg.addEventListener("pointermove", (e) => tipOn(e, `<b>Round ${r.round}</b><br>${KINDS[k].name}: ${NF.format(r.edits[k] || 0)} box (${pct.format((r.edits[k] || 0) / total)})`));
+      seg.addEventListener("pointerleave", tipOff);
+      x += w;
+    }
+  });
+  host.innerHTML = legend(keys.map((k) => [KINDS[k].color, KINDS[k].name]));
+  host.appendChild(el);
+}
+
+function scatter(host, points) {
+  const W = widthOf(host), H = 340, L = 48, R = 16, T = 12, B = 40;
+  const dx = points.map((p) => p.d), uy = points.map((p) => p.u);
+  const [x0, x1] = [Math.min(...dx), Math.max(...dx)], [y0, y1] = [Math.min(...uy), Math.max(...uy)];
+  const X = (v) => L + (W - L - R) * (v - x0) / ((x1 - x0) || 1), Y = (v) => T + (H - T - B) * (1 - (v - y0) / ((y1 - y0) || 1));
+  const picked = points.filter((p) => p.sel).length;
+  const el = svg(W, H, `${picked} ảnh được chọn nằm ở góc trên bên phải: hai model bất đồng và không chắc nhiều nhất`);
+  const g = add(el, "g", { class: "grid" });
+  for (let i = 0; i <= 4; i++) {
+    const vx = x0 + (x1 - x0) * i / 4, vy = y0 + (y1 - y0) * i / 4;
+    add(g, "line", { x1: L, x2: W - R, y1: Y(vy), y2: Y(vy) });
+    add(el, "text", { x: L - 6, y: Y(vy) + 4, "text-anchor": "end" }, f2.format(vy));
+    add(el, "text", { x: X(vx), y: H - B + 16, "text-anchor": "middle" }, f2.format(vx));
+  }
+  add(el, "text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, "hai model bất đồng →");
+  add(el, "text", { x: 12, y: (T + H - B) / 2, transform: `rotate(-90 12 ${(T + H - B) / 2})`, "text-anchor": "middle" }, "model không chắc →");
+  for (const p of [...points.filter((p) => !p.sel), ...points.filter((p) => p.sel)]) {
+    const c = add(el, "circle", { cx: X(p.d), cy: Y(p.u), r: p.sel ? 5 : 4, fill: p.sel ? "#257de0" : "#c3cad3", stroke: "#fff", "stroke-width": 1.5 });
+    c.addEventListener("pointermove", (e) => tipOn(e, `<b>${esc(p.id)}</b><br>bất đồng ${f3.format(p.d)} · không chắc ${f3.format(p.u)}<br>${p.sel ? "được chọn" : "không chọn"}`));
+    c.addEventListener("pointerleave", tipOff);
+  }
+  host.innerHTML = legend([["#257de0", `Được chọn (${NF.format(picked)})`], ["#c3cad3", `Không chọn (${NF.format(points.length - picked)})`]]);
+  host.appendChild(el);
+}
+
+/* ---------- image + boxes ---------- */
+function shot(src, w, h, boxes, alt, labels = true) {
+  const fig = document.createElement("div");
+  fig.className = "shot";
+  const img = new Image(w, h);
+  img.src = src; img.alt = alt; img.loading = "lazy"; img.decoding = "async";
+  fig.appendChild(img);
+  const s = document.createElementNS(SVGNS, "svg");
+  s.setAttribute("viewBox", `0 0 ${w} ${h}`); s.setAttribute("aria-hidden", "true");
+  const fs = Math.max(11, h / 42);
+  for (const b of boxes) {
+    const r = add(s, "rect", { class: `b${b.dash ? " dash" : ""}`, x: b.x, y: b.y, width: b.w, height: b.h, stroke: b.color });
+    if (b.text) add(r, "title", {}, b.text);
+    if (b.text && labels) {
+      const tw = b.text.length * fs * 0.56 + 6, ty = b.y - fs - 2 > 0 ? b.y - fs - 2 : b.y + b.h;
+      add(s, "rect", { x: b.x, y: ty, width: tw, height: fs + 2, fill: b.color });
+      add(s, "text", { x: b.x + 3, y: ty + fs - 1, "font-size": fs, fill: b.ink || "#fff", "font-family": "Segoe UI, sans-serif" }, b.text);
+    }
+  }
+  fig.appendChild(s);
+  return fig;
+}
+const clsName = (c) => CLASS_VI[c] ?? `lớp ${c}`;
+
+/* ---------- 1. overview ---------- */
+let summary = null;
+async function getSummary() { if (!loaded.summary) { summary = await api("/api/summary"); loaded.summary = true; renderHeader(); } return summary; }
+function renderHeader() {
+  const s = summary, st = s.state;
+  $("#source").className = `tag ${s.trial ? "trial" : "measured"}`;
+  $("#source").textContent = s.trial ? "Bản chạy thử" : "Đo thực tế";
+  $("#source").title = s.trial ? "Thư mục đang xem là bản chạy thử nhỏ, không phải số chính thức" : `Số đo trên bản chạy thật (${s.run})`;
+  const cv = st.cvat ? ` · ${NF.format(st.cvat.accepted)}/${NF.format(st.cvat.total)} ảnh QC xong` : "";
+  $("#status").textContent = `Round ${st.round}: ${st.stage_name}${cv}`;
+  $("#status").className = `tag ${st.error ? "estimate" : ""}`;
+  $("#sub").textContent = `G05 · A-042 · cập nhật ${TIME.format(new Date(s.read_at))}`;
+}
+async function loadOverview() {
+  if (loaded.overview) return;
+  try { await getSummary(); } catch (e) { $("#kpis").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  loaded.overview = true;
+  const s = summary, st = s.stop, trained = s.rounds.filter((r) => r.map != null);
+  const first = trained[0], best = trained.find((r) => r.round === st.best_round) || trained[trained.length - 1];
+  const people = s.rounds.reduce((a, r) => a + (r.edits ? r.accepted || 0 : 0), 0);
+  const k = [];
+  if (best) {
+    const gain = best.map - first.map;
+    k.push([`mAP50-95 · round ${best.round}`, f4.format(best.map), `<small class="${gain >= 0 ? "up" : "down"}">${gain >= 0 ? "▲ +" : "▼ −"}${f4.format(Math.abs(gain))} so với round 0</small>`]);
+  }
+  k.push(["Ảnh người đã duyệt", NF.format(people), `<small class="muted">${NF.format(s.rounds.filter((r) => r.edits).length)} round</small>`]);
+  k.push(["Round đã train", `${NF.format(st.rounds_trained)} / ${NF.format(st.max_rounds)}`, `<small class="muted">dừng sớm nếu mAP chững</small>`]);
+  k.push(s.final_test
+    ? ["mAP50-95 · test", f4.format(s.final_test.map50_95), `<small class="muted">round ${esc(s.final_test.round)}, chấm một lần</small>`]
+    : ["mAP50-95 · test", "chưa chấm", `<small class="muted">chấm một lần khi dừng</small>`]);
+  $("#kpis").innerHTML = k.map(([a, b, c]) => `<div class="card kpi"><span>${a}</span><b>${b}</b>${c}</div>`).join("");
+
+  $("#loopTitle").textContent = `Vòng lặp: round ${s.state.round}`;
+  $("#stages").innerHTML = s.stages.map((g) => {
+    let extra = STATUS[g.status];
+    if (g.key === "review_qc" && g.status === "human" && s.state.cvat) extra += ` · ${NF.format(s.state.cvat.accepted)}/${NF.format(s.state.cvat.total)} ảnh`;
+    return `<li class="${g.status}"><b>${esc(g.name)}</b>${esc(extra)}</li>`;
+  }).join("");
+  const a = s.state.action;
+  $("#action").innerHTML = a.kind === "success" || a.kind === "error"
+    ? `<div class="alert ${a.kind === "success" ? "ok" : "err"}" role="status"><b>${esc(a.title)}.</b></div>` : "";
+  const lg = st.last_gain;
+  $("#stopRule").innerHTML = `<p class="note"><b>Dừng khi</b> mAP tăng &lt; ${f3.format(st.min_gain)}, đủ ${NF.format(st.max_rounds)} round hoặc hết pool.
+    ${st.stopped ? `<b>Đã dừng sau round ${esc(st.stopped.round)}.</b>` : lg ? `Round ${lg.round}: <b class="num">${lg.gain >= 0 ? "+" : "−"}${f4.format(Math.abs(lg.gain))}</b> → ${lg.gain >= st.min_gain ? "chạy tiếp" : "dừng"}.` : ""}</p>`;
+
+  if (trained.length) {
+    lineChart($("#mapChart"), trained.map((r) => r.round), [
+      { name: "YOLO26n (model nộp)", color: "#257de0", values: trained.map((r) => r.map), labels: true },
+      { name: "RT-DETR-L (model phụ)", color: "#f47230", values: trained.map((r) => r.aux_map) },
+    ], { label: `mAP50-95 của YOLO26n tăng từ ${f3.format(first.map)} ở round 0 lên ${f3.format(best.map)} ở round ${best.round}`, fmt: (v) => f4.format(v), mark: best.round });
+  } else $("#mapChart").innerHTML = `<div class="empty">Chưa có round nào train xong.</div>`;
+  const pc = s.per_class;
+  if (pc && pc.rows.length) {
+    $("#classTitle").textContent = `AP50-95 từng lớp: round ${pc.before} so với round ${pc.after}`;
+    hbars($("#classChart"), pc.rows, [
+      { key: "before", name: `Round ${pc.before}`, color: "#9fc4ef" },
+      { key: "after", name: `Round ${pc.after}`, color: "#1b64be" },
+    ], { label: `AP50-95 từng lớp ở round ${pc.before} và round ${pc.after}`, fmt: (v) => f3.format(v) });
+  } else $("#classChart").innerHTML = `<div class="empty">Chưa có số liệu từng lớp.</div>`;
+
+  const dash = "—", n = (v) => (v == null ? dash : NF.format(v));
+  $("#roundTable").innerHTML = `<table><thead><tr><th scope="col">Round</th><th scope="col">Nguồn ảnh</th><th scope="col">Ảnh</th><th scope="col">QC chấp nhận</th><th scope="col">QC trả lại (lần)</th><th scope="col">Ảnh train</th><th scope="col">mAP50-95 (val)</th><th scope="col">Tăng</th><th scope="col">RT-DETR-L</th></tr></thead><tbody>${
+    s.rounds.map((r) => `<tr><td>Round ${r.round}${r.round === st.best_round ? " · tốt nhất" : ""}</td><td>${r.round === 0 ? "tập seed" : r.hard != null ? `${n(r.hard)} khó + ${n(r.random)} ngẫu nhiên` : dash}</td><td>${n(r.images)}</td><td>${n(r.accepted)}</td><td>${n(r.returned)}</td><td>${n(r.train_images)}</td><td>${r.map == null ? dash : f4.format(r.map)}</td><td>${r.gain == null ? dash : (r.gain >= 0 ? "+" : "−") + f4.format(Math.abs(r.gain))}</td><td>${r.aux_map == null ? dash : f4.format(r.aux_map)}</td></tr>`).join("")
+  }</tbody></table>`;
+}
+
+/* ---------- 2. what people changed ---------- */
+let edits = null;
+async function loadEdits(r, img) {
+  try {
+    if (!edits || (r != null && Number(r) !== edits.round)) edits = await api(`/api/edits${r != null ? `?round=${encodeURIComponent(r)}` : ""}`);
+    await getSummary();
+  } catch (e) { $("#editView").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  if (!edits.rounds.length) { $("#editView").innerHTML = `<div class="empty">Chưa có round nào export nhãn sau QC.</div>`; return; }
+  if (!loaded.share) {
+    loaded.share = true;
+    shareBars($("#editShare"), summary.rounds.filter((x) => x.edits));
+  }
+  $("#editRounds").innerHTML = edits.rounds.map((n) => `<button type="button" data-r="${n}" aria-pressed="${n === edits.round}">Round ${n}</button>`).join("");
+  const touched = edits.images.filter((i) => i.touched).length;
+  $("#editInfo").textContent = `${NF.format(touched)}/${NF.format(edits.images.length)} ảnh có sửa`;
+  const current = img && edits.images.some((i) => i.id === img) ? img : edits.images[0]?.id;
+  $("#editList").innerHTML = edits.images.map((i) => `<button type="button" role="listitem" data-img="${esc(i.id)}" aria-current="${i.id === current}"><span translate="no">${esc(i.id)}</span><span class="muted num">${NF.format(i.touched)} sửa</span></button>`).join("");
+  if (current) showEdit(edits.round, current);
+}
+$("#editRounds").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-r]");
+  if (b) { setRoute("nguoi-sua", { r: b.dataset.r }); loadEdits(b.dataset.r); }
+});
+$("#editList").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-img]");
+  if (!b) return;
+  document.querySelectorAll("#editList button[aria-current=true]").forEach((x) => x.setAttribute("aria-current", "false"));
+  b.setAttribute("aria-current", "true");
+  setRoute("nguoi-sua", { r: edits.round, img: b.dataset.img });
+  showEdit(edits.round, b.dataset.img);
+});
+$("#editLabels").addEventListener("change", () => { const b = $("#editList button[aria-current=true]"); if (b) showEdit(edits.round, b.dataset.img); });
+async function showEdit(n, id) {
+  const view = $("#editView");
+  view.setAttribute("aria-busy", "true");
+  let d;
+  try { d = await api(`/api/edit?round=${n}&image=${encodeURIComponent(id)}`); }
+  catch (e) { view.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  const boxes = (list) => list.map((b) => ({ ...b, color: KINDS[b.kind].color, ink: KINDS[b.kind].ink, dash: KINDS[b.kind].dash, text: b.kind === "unchanged" ? null : `${KINDS[b.kind].name.toLowerCase()}: ${clsName(b.cls)}` }));
+  const c = d.counts, src = `/img/${encodeURIComponent(id)}`;
+  view.innerHTML = `<div class="pair"></div><div class="chips">${Object.entries(KINDS).map(([k, v]) => `<span class="chip"><i style="background:${v.color}${v.dash ? ";background:repeating-linear-gradient(90deg," + v.color + " 0 4px,transparent 4px 7px)" : ""}"></i>${v.name} <b class="num">${NF.format(c[k])}</b></span>`).join("")}</div>`;
+  const pair = $(".pair", view);
+  for (const [title, list, alt] of [
+    [`Máy đề xuất · ${NF.format(d.draft.length)} box`, d.draft, `Nhãn máy đề xuất: ${c.removed} box bị người xoá, ${c.adjusted} box được chỉnh`],
+    [`Sau QC · ${NF.format(d.final.length)} box`, d.final, `Nhãn sau QC: ${c.added} box người thêm, ${c.class_changed} box đổi lớp`],
+  ]) {
+    const fig = document.createElement("figure");
+    fig.appendChild(shot(src, d.w, d.h, boxes(list), alt, $("#editLabels").checked));
+    fig.insertAdjacentHTML("beforeend", `<figcaption><b>${title}</b></figcaption>`);
+    pair.appendChild(fig);
+  }
+  view.removeAttribute("aria-busy");
+}
+
+/* ---------- 3. hard cases ---------- */
+let hard = null;
+async function loadHard(r, g) {
+  try {
+    if (!hard || (r != null && Number(r) !== hard.round)) hard = await api(`/api/hard${r != null ? `?round=${encodeURIComponent(r)}` : ""}`);
+  } catch (e) { $("#hardKpis").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  if (!hard.rounds.length) { $("#hardKpis").innerHTML = `<div class="empty">Chưa có round nào chọn ảnh khó (cần train xong round 0).</div>`; return; }
+  $("#hardRounds").innerHTML = hard.rounds.map((n) => `<button type="button" data-r="${n}" aria-pressed="${n === hard.round}">Round ${n}</button>`).join("");
+  $("#hardBy").textContent = `model round ${hard.round - 1} chấm`;
+  $("#hardKpis").innerHTML = [
+    ["Ảnh pool đã chấm", NF.format(hard.candidates)],
+    ["Ảnh khó", NF.format(hard.hard_count)],
+    ["Ngẫu nhiên", NF.format(hard.random_count)],
+    ["Box riêng RT-DETR / YOLO", hard.only_aux == null ? "—" : `${NF.format(hard.only_aux)} / ${NF.format(hard.only_main)}`],
+  ].map(([a, b]) => `<div class="card kpi"><span>${a}</span><b>${b}</b></div>`).join("");
+  scatter($("#scatter"), hard.points);
+  renderGallery(g === "random" ? "random" : "hard");
+}
+$("#hardRounds").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-r]");
+  if (b) { setRoute("ca-kho", { r: b.dataset.r }); loadHard(b.dataset.r); }
+});
+$("#hardGroup").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-g]");
+  if (b) { setRoute("ca-kho", { r: hard.round, g: b.dataset.g }); renderGallery(b.dataset.g); }
+});
+const boxCache = new Map();
+async function hardBoxes(n, id) {
+  const key = `${n}/${id}`;
+  if (!boxCache.has(key)) boxCache.set(key, api(`/api/hardboxes?round=${n}&image=${encodeURIComponent(id)}`));
+  return boxCache.get(key);
+}
+function predBoxes(d) {
+  return [
+    ...d.main.map((b) => ({ ...b, color: "#257de0", text: `Y ${clsName(b.cls)} ${f2.format(b.conf)}` })),
+    ...d.aux.map((b) => ({ ...b, color: "#f47230", dash: true, text: `R ${clsName(b.cls)} ${f2.format(b.conf)}` })),
+  ];
+}
+async function renderGallery(group) {
+  document.querySelectorAll("#hardGroup button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.g === group)));
+  const items = hard[group] || [], n = hard.round, host = $("#gallery");
+  if (!items.length) { host.innerHTML = `<div class="empty">Không có ảnh trong nhóm này.</div>`; return; }
+  host.innerHTML = "";
+  for (const it of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("aria-label", `Phóng to ${it.id}`);
+    const fig = document.createElement("figure");
+    fig.innerHTML = `<div class="shot" style="aspect-ratio:16/9"></div><figcaption title="Box chỉ YOLO thấy ${it.only_main}, chỉ RT-DETR thấy ${it.only_aux}, lệch lớp ${it.mismatch}, không chắc ${it.borderline}"><b>Điểm ${f2.format(it.score)}</b> · ${esc(it.context)} · lệch ${NF.format(it.only_main + it.only_aux + it.mismatch)} box</figcaption>`;
+    btn.appendChild(fig);
+    host.appendChild(btn);
+    hardBoxes(n, it.id).then((d) => {
+      fig.firstElementChild.replaceWith(shot(`/img/${encodeURIComponent(it.id)}`, d.w, d.h, predBoxes(d), `${it.id}: chỉ YOLO thấy ${it.only_main} box, chỉ RT-DETR thấy ${it.only_aux} box`, false));
+    }).catch((e) => { fig.firstElementChild.outerHTML = `<p class="error">${esc(e.message)}</p>`; });
+    btn.addEventListener("click", async () => {
+      const d = await hardBoxes(n, it.id);
+      $("#zoomTitle").textContent = `${it.id} · điểm ${f2.format(it.score)} · ${it.context}`;
+      const body = $("#zoomBody");
+      body.innerHTML = "";
+      body.appendChild(shot(`/img/${encodeURIComponent(it.id)}`, d.w, d.h, predBoxes(d), `${it.id} phóng to với box của hai model`));
+      body.insertAdjacentHTML("beforeend", `<div class="legend" style="margin-top:8px"><span><i style="background:var(--blue)"></i>YOLO26n: ${NF.format(d.main.length)} box</span><span><i style="background:var(--orange)"></i>RT-DETR-L (khung đứt): ${NF.format(d.aux.length)} box</span></div>`);
+      $("#zoom").showModal();
+    });
+  }
+}
+$("#zoomClose").addEventListener("click", () => $("#zoom").close());
+$("#zoom").addEventListener("click", (e) => { if (e.target === $("#zoom")) $("#zoom").close(); });
+
+/* ---------- 4. try a model ---------- */
+let models = null;
+async function loadModels() {
+  try { models = await api("/api/models"); loaded.models = true; }
+  catch (e) { $("#tryError").textContent = e.message; return; }
+  renderRounds();
+  $("#trySample").innerHTML = models.samples.length
+    ? models.samples.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("")
+    : `<option value="">Không có ảnh val (dataset/val/images trống)</option>`;
+}
+function renderRounds() {
+  const aux = $("#tryForm").model.value === "aux", list = aux ? models.aux : models.main;
+  const defaults = new Set([list[0], list.includes(models.best) ? models.best : list[list.length - 1]]);
+  $("#tryRounds").innerHTML = list.length
+    ? list.map((n) => `<label><input type="checkbox" name="round" value="${n}"${defaults.has(n) ? " checked" : ""}> Round ${n}${n === models.best ? " (tốt nhất)" : ""}</label>`).join("")
+    : `<span class="muted">Chưa có checkpoint.</span>`;
+}
+$("#tryForm").addEventListener("change", (e) => {
+  if (e.target.name === "model") renderRounds();
+  if (e.target.name === "src") {
+    const up = e.target.value === "upload";
+    $("#uploadBox").hidden = !up; $("#sampleBox").hidden = up;
+  }
+});
+$("#tryConf").addEventListener("input", (e) => { $("#confOut").textContent = f2.format(Number(e.target.value)); });
+const readB64 = (file) => new Promise((ok, bad) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",")[1]);
+  r.onerror = () => bad(new Error(`Không đọc được file ${file.name}.`));
+  r.readAsDataURL(file);
+});
+
+/* chosen images: several files or a whole folder; anything that is not JPG/PNG is skipped */
+const MAX_IMAGES = 50, MAX_BYTES = 9e6;
+let chosen = [];
+function pick(files) {
+  const all = [...files], images = all.filter((f) => /\.(jpe?g|png)$/i.test(f.name));
+  const small = images.filter((f) => f.size <= MAX_BYTES).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
+  chosen = small.slice(0, MAX_IMAGES);
+  const notes = [];
+  if (all.length > images.length) notes.push(`bỏ qua ${NF.format(all.length - images.length)} file không phải JPG/PNG`);
+  if (images.length > small.length) notes.push(`bỏ qua ${NF.format(images.length - small.length)} ảnh lớn hơn 9 MB`);
+  if (small.length > MAX_IMAGES) notes.push(`chỉ lấy ${MAX_IMAGES} ảnh đầu`);
+  const folder = all[0]?.webkitRelativePath ? `thư mục “${all[0].webkitRelativePath.split("/")[0]}”: ` : "";
+  $("#pickInfo").textContent = chosen.length
+    ? `${folder}${NF.format(chosen.length)} ảnh đã chọn${notes.length ? ` (${notes.join(", ")})` : ""}.`
+    : `Không có ảnh JPG/PNG nào${notes.length ? ` (${notes.join(", ")})` : ""}. Chọn lại.`;
+}
+$("#tryFiles").addEventListener("change", (e) => pick(e.target.files));
+$("#tryFolder").addEventListener("change", (e) => pick(e.target.files));
+let stopRequested = false;
+$("#tryStop").addEventListener("click", () => { stopRequested = true; $("#tryStop").disabled = true; $("#tryProgress").textContent = "Đang dừng sau ảnh hiện tại…"; });
+
+function renderSummary(stats, rounds, done, total) {
+  if (total < 2) { $("#trySummary").innerHTML = ""; return; }
+  const rows = rounds.map((n) => {
+    const s = stats[n], k = s.images || 1;
+    const cls = Object.entries(s.cls).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${clsName(Number(c))} ${NF.format(v)}`).join(", ");
+    return `<tr><td>Round ${n}${n === models.best ? " · tốt nhất" : ""}</td><td>${NF.format(s.images)}</td><td>${NF.format(s.boxes)}</td><td>${f2.format(s.boxes / k)}</td><td>${NF.format(Math.round(s.ms / k))}</td><td style="text-align:left;white-space:normal">${esc(cls || "—")}</td></tr>`;
+  }).join("");
+  $("#trySummary").innerHTML = `<div class="card" style="margin-top:12px"><h3>Tổng hợp ${NF.format(done)}/${NF.format(total)} ảnh</h3><p class="muted">Cùng ngưỡng conf, thời gian đo trên CPU.</p><div class="scroll"><table><thead><tr><th scope="col">Round</th><th scope="col">Ảnh đã chạy</th><th scope="col">Tổng box</th><th scope="col">Box / ảnh</th><th scope="col">ms / ảnh</th><th scope="col" style="text-align:left">Theo lớp</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+$("#tryForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, err = $("#tryError"), out = $("#tryOut"), btn = $("#tryRun"), progress = $("#tryProgress");
+  err.textContent = "";
+  const rounds = [...form.querySelectorAll("input[name=round]:checked")].map((i) => Number(i.value)).sort((a, b) => a - b);
+  const aux = form.model.value === "aux", conf = Number(form.conf.value), upload = form.src.value === "upload";
+  if (!rounds.length) { err.textContent = "Chọn ít nhất một round để chạy."; form.querySelector("input[name=round]")?.focus(); return; }
+  if (upload && !chosen.length) { err.textContent = "Chọn ảnh hoặc một thư mục ảnh JPG/PNG để tải lên."; $("#tryFiles").focus(); return; }
+  if (!upload && !form.sample.value) { err.textContent = "Không có ảnh val mẫu. Chọn “Ảnh của bạn”."; return; }
+  const jobs = upload ? chosen.map((f) => ({ file: f, name: f.webkitRelativePath || f.name })) : [{ sample: form.sample.value, name: form.sample.value }];
+  const many = jobs.length > 1;
+  const stats = Object.fromEntries(rounds.map((n) => [n, { images: 0, boxes: 0, ms: 0, cls: {} }]));
+  stopRequested = false;
+  btn.disabled = true; btn.textContent = "Đang chạy…";
+  $("#tryStop").hidden = !many; $("#tryStop").disabled = false;
+  out.setAttribute("aria-busy", "true"); out.innerHTML = ""; $("#trySummary").innerHTML = "";
+  let done = 0;
+  for (const [i, job] of jobs.entries()) {
+    if (stopRequested) break;
+    progress.textContent = many ? `Đang chạy ảnh ${NF.format(i + 1)}/${NF.format(jobs.length)}: ${job.name}` : "";
+    let payload, src;
+    try {
+      payload = { aux, conf, ...(job.file ? { image: await readB64(job.file) } : { sample: job.sample }) };
+      src = job.file ? URL.createObjectURL(job.file) : `/img/${encodeURIComponent(job.sample)}`;
+    } catch (x) { out.insertAdjacentHTML("beforeend", `<p class="error">${esc(x.message)}</p>`); continue; }
+    const row = document.createElement("div");
+    row.className = "card";
+    row.innerHTML = `<h3 style="margin-bottom:8px;overflow-wrap:anywhere" translate="no">${esc(job.name)}</h3><div class="rounds"></div>`;
+    out.appendChild(row);
+    for (const n of rounds) {
+      const card = document.createElement("figure");
+      card.innerHTML = `<p class="muted">Round ${n}: đang chạy…</p>`;
+      $(".rounds", row).appendChild(card);
+      try {
+        const r = await api("/api/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, round: n }) });
+        const counts = {}, st = stats[n];
+        r.boxes.forEach((b) => { counts[b.cls] = (counts[b.cls] || 0) + 1; st.cls[b.cls] = (st.cls[b.cls] || 0) + 1; });
+        st.images += 1; st.boxes += r.boxes.length; st.ms += r.ms;
+        const parts = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${clsName(Number(c))} ${NF.format(k)}`);
+        card.innerHTML = "";
+        card.appendChild(shot(src, r.w, r.h, r.boxes.map((b) => ({ ...b, color: CLASS_COLOR[b.cls % 6], ink: b.cls === 3 ? "#1a1a1a" : "#fff", text: `${clsName(b.cls)} ${f2.format(b.conf)}` })), `Model round ${n} tìm thấy ${r.boxes.length} vật trên ${job.name}`, !many));
+        card.insertAdjacentHTML("beforeend", `<figcaption><b>Round ${n}${n === models.best ? " · tốt nhất" : ""}</b> · ${NF.format(r.boxes.length)} box · ${NF.format(Math.round(r.ms))}&nbsp;ms<br>${esc(parts.join(", ") || "không thấy vật nào ở ngưỡng này")}</figcaption>`);
+      } catch (x) { card.innerHTML = `<p class="error">Round ${n}: ${esc(x.message)}</p>`; }
+    }
+    done += 1;
+    renderSummary(stats, rounds, done, jobs.length);
+  }
+  progress.textContent = many ? (stopRequested ? `Đã dừng sau ${NF.format(done)}/${NF.format(jobs.length)} ảnh.` : `Xong ${NF.format(done)} ảnh. Rê chuột lên khung để xem lớp.`) : "";
+  btn.disabled = false; btn.textContent = "Chạy model"; $("#tryStop").hidden = true; out.removeAttribute("aria-busy");
+});
+
+show();
+</script>
+</body>
+</html>
