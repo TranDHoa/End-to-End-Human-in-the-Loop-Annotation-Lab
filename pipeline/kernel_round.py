@@ -68,7 +68,8 @@ def to_project_boxes(dets: list[tuple], w: int, h: int, coco: bool) -> tuple[lis
 
 
 def ultralytics_predict(weights: str, kind: str, files: list[Path], imgsz: int, device: str,
-                        coco: bool, batch: int = 32) -> dict[str, Any]:
+                        coco: bool, batch: int = 8) -> dict[str, Any]:
+    # 8 images per predict call: 32 at the 1280 px draft size ran a 15 GB Kaggle GPU out of memory
     from ultralytics import RTDETR, YOLO
 
     model = RTDETR(weights) if kind == "rtdetr" else YOLO(weights)

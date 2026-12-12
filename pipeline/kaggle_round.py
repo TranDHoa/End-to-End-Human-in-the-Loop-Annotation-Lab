@@ -266,6 +266,8 @@ matches = [p.parent for p in Path("/kaggle/input").rglob("kernel_config.json")]
 if len(matches) != 1:
     raise RuntimeError(f"expected one attached dataset with kernel_config.json, found {{matches}}")
 INPUT = matches[0]
+import shutil
+shutil.copy2(INPUT / "kernel_config.json", "/kaggle/working/kernel_config_used.json")  # proves which upload ran
 sys.path.insert(0, str(INPUT / "training_code"))
 try:
     installed = version("ultralytics")
@@ -483,6 +485,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--machine-shape", default="NvidiaTeslaT4")
     parser.add_argument("--timeout-seconds", type=int, default=43200)
     parser.add_argument("--poll-seconds", type=int, default=60)
+    parser.add_argument("--dataset-grace-seconds", type=int, default=120,
+                        help="Wait after the new dataset version is ready before running the kernel")
     parser.add_argument("--skip-dvc-pull", action="store_true")
     parser.add_argument("--allow-unreleased-data", action="store_true", help="Experiments only")
     parser.add_argument("--dry-run", action="store_true", help="Build the upload in --keep and stop")
@@ -512,29 +516,70 @@ def require_private(dataset_ref: str) -> None:
                               "make it private on kaggle.com before uploading BDD100K images and team labels")
 
 
+USED_CONFIG = "kernel_config_used.json"  # the kernel copies the kernel_config.json it ran with
+STALE_RUNS = 3
+
+
+def stamp_run_id(upload: Path, run_id: str) -> None:
+    """Mark this upload, so the downloaded output can prove it came from it (see run_on_kaggle)."""
+    path = upload / "kernel_config.json"
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["run_id"] = run_id
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def used_run_id(download: Path) -> str | None:
+    try:
+        return json.loads((download / USED_CONFIG).read_text(encoding="utf-8")).get("run_id")
+    except (OSError, ValueError):
+        return None
+
+
 def run_on_kaggle(upload: Path, kernel_dir: Path, work: Path, dataset_ref: str, kernel_ref: str,
                   args: argparse.Namespace, message: str, salvage_to: Path) -> Path:
-    """New dataset version -> run the kernel -> download its output (TV4's Kaggle helpers)."""
+    """New dataset version -> run the kernel -> download its output (TV4's Kaggle helpers).
+
+    Kaggle can start the kernel on the PREVIOUS dataset version when it has only just been
+    published (11/12/2026: round 0 training re-ran the pre-label upload and its output was
+    taken for the training result). So the output must name this upload's run_id; if it
+    does not, the old output is thrown away and the kernel is run again (STALE_RUNS times)."""
     from TV4_Training.scripts.run_kaggle_round import (
         kaggle_command, salvage_kernel_output, wait_for_status)
 
+    config = upload / "kernel_config.json"
+    expected = json.loads(config.read_text(encoding="utf-8")).get("run_id") if config.is_file() else None
+    grace = int(getattr(args, "dataset_grace_seconds", 120) or 0)
     require_private(dataset_ref)
     kaggle_command("datasets", "version", "-p", str(upload), "-m", message, "-r", "zip", "-t")
     wait_for_status(["datasets", "status", dataset_ref], args.timeout_seconds, args.poll_seconds,
                     ("COMPLETE", "READY", "SUCCEEDED"), ("RUNNING", "PROCESSING", "PENDING", "QUEUED"))
-    kaggle_command("kernels", "push", "-p", str(kernel_dir), "--timeout", str(min(args.timeout_seconds, 43200)))
-    try:
-        status = wait_for_status(["kernels", "status", kernel_ref], args.timeout_seconds, args.poll_seconds,
-                                 ("COMPLETE", "SUCCEEDED"), ("RUNNING", "PENDING", "QUEUED", "STARTING"),
-                                 require_pending=True)
-    except RuntimeError:
-        salvage_kernel_output(kernel_ref, salvage_to)
-        raise
-    print(f"Kaggle run finished: {status}", flush=True)
     download = work / "output"
-    download.mkdir()
-    kaggle_command("kernels", "output", kernel_ref, "-p", str(download), "-o")
-    return download
+    for attempt in range(1, STALE_RUNS + 1):
+        if grace:
+            print(f"Waiting {grace} s for Kaggle to publish the new dataset version", flush=True)
+            time.sleep(grace)
+        kaggle_command("kernels", "push", "-p", str(kernel_dir), "--timeout", str(min(args.timeout_seconds, 43200)))
+        try:
+            status = wait_for_status(["kernels", "status", kernel_ref], args.timeout_seconds, args.poll_seconds,
+                                     ("COMPLETE", "SUCCEEDED"), ("RUNNING", "PENDING", "QUEUED", "STARTING"),
+                                     require_pending=True)
+        except RuntimeError:
+            salvage_kernel_output(kernel_ref, salvage_to)
+            raise
+        print(f"Kaggle run finished: {status}", flush=True)
+        if download.exists():
+            shutil.rmtree(download)
+        download.mkdir()
+        kaggle_command("kernels", "output", kernel_ref, "-p", str(download), "-o")
+        found = used_run_id(download)
+        if expected is None or found == expected:
+            return download
+        print(f"Kaggle output is from another upload (run_id {found!r}, expected {expected!r}): the kernel "
+              f"ran on an older dataset version. Running it again ({attempt}/{STALE_RUNS}).", flush=True)
+        shutil.rmtree(download)  # never leave a stale output where the pipeline would install it
+    raise RuntimeError(f"Kaggle ran {kernel_ref} on an older version of {dataset_ref} {STALE_RUNS} times; "
+                       "check the dataset's versions on kaggle.com, then run the stage again")
 
 
 def upload_size(upload: Path) -> float:
@@ -574,6 +619,7 @@ def execute(args: argparse.Namespace, label: str, dataset_ref: str, kernel_ref: 
         raise FileExistsError(f"{upload} exists; choose an empty --keep directory")
     upload.mkdir(parents=True)
     summary = build(upload, kernel_dir)
+    stamp_run_id(upload, work.name)
     print(f"{summary}, upload {upload_size(upload):.2f} GB in {upload}", flush=True)
     if args.dry_run:
         print("Dry run: nothing uploaded.")

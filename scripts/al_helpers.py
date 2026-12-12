@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 import yaml
@@ -344,13 +344,16 @@ def top_k_detections(
             return value.tolist()
         return list(value)
 
+    def predictions() -> Iterator[Any]:
+        # Ultralytics turns a list source into ONE batch whatever `batch` says (300 val
+        # images ran a 15 GB Kaggle GPU out of memory), so the list is fed `batch` at a time.
+        sources = [str(image) for image in images]
+        size = max(1, int(predict_options.get("batch") or 16))
+        for start in range(0, len(sources), size):
+            yield from model.predict(source=sources[start:start + size], stream=True, **predict_options)
+
     ranked: list[dict[str, Any]] = []
-    predictions = model.predict(
-        source=[str(image) for image in images],
-        stream=True,
-        **predict_options,
-    )
-    for result in predictions:
+    for result in predictions():
         boxes = result.boxes
         confidences = values(boxes.conf)
         class_ids = values(boxes.cls)

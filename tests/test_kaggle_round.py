@@ -301,6 +301,38 @@ class KaggleRoundTest(unittest.TestCase):
                           lambda upload, kernel: "built", lambda download: None)
                 self.assertEqual(len(list((tmp / "work").iterdir())), 1)  # a good run leaves nothing behind
 
+    def test_output_from_an_older_dataset_version_is_never_used(self) -> None:
+        """11/12/2026: the kernel started on the previous (pre-label) dataset version; its
+        output must be thrown away and the kernel run again, not installed as training."""
+        with tempfile.TemporaryDirectory() as tmp, patch("builtins.print"), patch.object(R.time, "sleep"):
+            tmp = Path(tmp)
+            work, upload = tmp / "round_0-x", tmp / "round_0-x" / "dataset"
+            upload.mkdir(parents=True)
+            (upload / "kernel_config.json").write_text(json.dumps({"round": 0}), encoding="utf-8")
+            R.stamp_run_id(upload, work.name)
+            runs = iter([None, "round_0-old", "round_0-x"])  # pre-label output, another upload, ours
+
+            def fake_kaggle(*arguments):
+                if arguments[:2] == ("kernels", "output"):
+                    run_id = next(runs)
+                    folder = Path(arguments[arguments.index("-p") + 1])
+                    if run_id:
+                        (folder / R.USED_CONFIG).write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+                return SimpleNamespace(stdout="", stderr="")
+
+            args = SimpleNamespace(timeout_seconds=60, poll_seconds=1, dataset_grace_seconds=5)
+            with patch("TV4_Training.scripts.run_kaggle_round.kaggle_command", fake_kaggle), \
+                    patch("TV4_Training.scripts.run_kaggle_round.wait_for_status", lambda *a, **k: "COMPLETE"), \
+                    patch.object(R, "require_private"):
+                download = R.run_on_kaggle(upload, tmp / "kernel", work, "me/d", "me/k", args, "m", tmp / "s")
+                self.assertEqual(R.used_run_id(download), "round_0-x")
+
+                runs = iter([None, None, None])
+                with self.assertRaisesRegex(RuntimeError, "older version"):
+                    R.run_on_kaggle(upload, tmp / "kernel", work, "me/d", "me/k", args, "m", tmp / "s")
+                self.assertFalse((work / "output").exists())  # nothing left for the pipeline to install
+        self.assertIn("kernel_config_used.json", R.KERNEL_STUB)
+
     def test_upload_needs_kaggle_to_say_the_dataset_is_private(self) -> None:
         def fake_metadata(is_private):
             def command(*arguments):

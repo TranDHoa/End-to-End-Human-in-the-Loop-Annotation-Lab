@@ -426,6 +426,16 @@ class ActiveLearningToolsTest(unittest.TestCase):
             [(1, "a.jpg"), (2, "z.jpg")],
         )
 
+        # The images go to predict `batch` at a time, never all at once (one batch of 300
+        # val images ran a 15 GB GPU out of memory); the ranking is the same.
+        sources = []
+        chunked = SimpleNamespace(predict=lambda **kwargs: (
+            sources.append(kwargs["source"]) or iter([first if kwargs["source"] == ["z.jpg"] else second])))
+        ranked = top_k_detections(model=chunked, images=[Path("z.jpg"), Path("a.jpg")], names=names,
+                                  limit=2, conf=0.001, batch=1)
+        self.assertEqual(sources, [["z.jpg"], ["a.jpg"]])
+        self.assertEqual([(row["rank"], row["image_id"]) for row in ranked], [(1, "a.jpg"), (2, "z.jpg")])
+
         metrics = extract_metrics(
             SimpleNamespace(
                 box=SimpleNamespace(
