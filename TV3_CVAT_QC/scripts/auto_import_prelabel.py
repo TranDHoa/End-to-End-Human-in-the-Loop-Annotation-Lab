@@ -63,6 +63,15 @@ LOCAL_CVAT_HOSTS = {"localhost", "127.0.0.1", "::1"}
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 NO_ISSUE_RANK = len(SEVERITY_RANK)
 AUTO_QC_PREFIX = "[auto-QC"
+# Machine check on reviewed boxes (guideline v2, TV3_CVAT_QC/guideline/huong_dan_review_qc_v2.md).
+# Only objective mistakes, so a job never comes back for a judgement call:
+# A stray click is small on BOTH sides (or a sliver): thin real objects such as a 4x12 px far
+# traffic light or a 10x4 px distant car must pass (jobs 52/54 bounced on them, 11/12/2026).
+STRAY_MAX_SIDE_PX = 6.0    # both sides below this -> a dot, not an object
+STRAY_MIN_SIDE_PX = 2.0    # any side below this -> a sliver
+DUPLICATE_IOU = 0.9        # same class, almost the same box: rule B4
+VEHICLE_OVERLAP_IOU = 0.7  # car/bus/truck on one vehicle: rule B4
+VEHICLES = {"car", "bus", "truck"}
 QC_DIR = Path("artifacts/qc")
 EXPORT_NAME = "cvat_export.zip"
 IOU_MATCH = 0.5        # a draft box and a final box are the same object
@@ -663,6 +672,58 @@ def rotated_box_issue(shape: Any) -> dict[str, Any]:
                        "then finish the job again"}
 
 
+def rect_iou(a: list[float], b: list[float]) -> float:
+    """IoU of two CVAT rectangles given as [x1, y1, x2, y2] pixels."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def job_label_names(job: Any) -> dict[int, str]:
+    """label id -> name for a job (empty when the job cannot tell, e.g. in tests)."""
+    getter = getattr(job, "get_labels", None)
+    try:
+        return {int(label.id): str(label.name) for label in getter()} if getter else {}
+    except Exception:  # noqa: BLE001 - a missing label list only skips the vehicle check
+        return {}
+
+
+def guideline_issues(shapes: list[Any], names: dict[int, str]) -> list[dict[str, Any]]:
+    """CVAT issues for upright boxes that break the guideline's objective rules: a stray tiny box,
+    two boxes on one object of the same class, one vehicle labelled with two classes."""
+    boxes = [s for s in shapes if enum_value(s.type) == "rectangle" and rotation_off(s) <= 1e-6]
+    issues: list[dict[str, Any]] = []
+
+    def issue(shape: Any, kind: str, text: str) -> None:
+        issues.append({"frame": int(shape.frame), "position": [float(p) for p in list(shape.points)[:4]],
+                       "message": f"{AUTO_QC_PREFIX} high] {kind}: {text}, then finish the job again"})
+
+    by_frame: dict[int, list[Any]] = {}
+    for shape in boxes:
+        x1, y1, x2, y2 = (float(p) for p in list(shape.points)[:4])
+        w, h = abs(x2 - x1), abs(y2 - y1)
+        if max(w, h) < STRAY_MAX_SIDE_PX or min(w, h) < STRAY_MIN_SIDE_PX:
+            issue(shape, "tiny_box", f"{w:.1f}x{h:.1f} px looks like a stray click; delete it if there is "
+                                     "no object (guideline 4)")
+        else:
+            by_frame.setdefault(int(shape.frame), []).append(shape)
+    for frame_boxes in by_frame.values():
+        for i, a in enumerate(frame_boxes):
+            for b in frame_boxes[i + 1:]:
+                pa, pb = [float(p) for p in list(a.points)[:4]], [float(p) for p in list(b.points)[:4]]
+                iou = rect_iou(pa, pb)
+                la, lb = getattr(a, "label_id", None), getattr(b, "label_id", None)
+                if la == lb and iou >= DUPLICATE_IOU:
+                    issue(b, "duplicate_box", f"two {names.get(la, 'same-class')} boxes on one object "
+                                              f"(IoU {iou:.2f}); keep one (guideline B4)")
+                elif la != lb and {names.get(la), names.get(lb)} <= VEHICLES and iou >= VEHICLE_OVERLAP_IOU:
+                    issue(b, "one_vehicle_two_classes", f"{names[la]} and {names[lb]} on one vehicle "
+                                                        f"(IoU {iou:.2f}); keep the right class (guideline 5)")
+    return issues
+
+
 def create_issue(client: Any, job_id: int, issue: dict[str, Any]) -> None:
     from cvat_sdk.api_client import models
 
@@ -794,9 +855,10 @@ def reconcile_jobs(client: Any, round_state: dict[str, Any], logger: logging.Log
     unassigned job                                -> its planned person for the current stage
     Manual reassignments in CVAT are otherwise left alone.
 
-    Machine check at both hand-offs (review done, QC accepts): a job with rotated boxes goes
-    straight back to its reviewer with one CVAT issue per box (counted in returned_by_machine),
-    because the YOLO export would silently drop those boxes.
+    Machine check at both hand-offs (review done, QC accepts): a job with rotated boxes (the YOLO
+    export would silently drop them) or with boxes breaking the guideline's objective rules
+    (guideline_issues: stray tiny box, duplicate, one vehicle with two classes) goes straight back
+    to its reviewer with one CVAT issue per box (counted in returned_by_machine).
     """
     plans = round_state.get("jobs") or {}
     if not round_state.get("task_id") or not plans:
@@ -815,14 +877,19 @@ def reconcile_jobs(client: Any, round_state: dict[str, Any], logger: logging.Log
         assignee = job.assignee.username if job.assignee is not None else None
         stage, status = enum_value(job.stage), enum_value(job.state)
         handing_off = (stage, status) in (("annotation", "completed"), ("validation", "completed"))
-        rotated = rotated_boxes(job.get_annotations().shapes) if handing_off else []
-        if rotated:
-            for shape in rotated:
-                create_issue(client, job.id, rotated_box_issue(shape))
+        found: list[dict[str, Any]] = []
+        if handing_off:
+            shapes = job.get_annotations().shapes
+            found = [rotated_box_issue(s) for s in rotated_boxes(shapes)]
+            found += guideline_issues(shapes, job_label_names(job))
+        if found:
+            for item in found:
+                create_issue(client, job.id, item)
             assign_job(job, ids[reviewer], stage="annotation", state="rejected")
             plan["returned_by_machine"] = int(plan.get("returned_by_machine", 0)) + 1
             changed = True
-            logger.info("Job #%s has %s rotated box(es) -> back to reviewer %s.", job.id, len(rotated), reviewer)
+            logger.info("Job #%s has %s box(es) breaking the rules -> back to reviewer %s.",
+                        job.id, len(found), reviewer)
         elif stage == "annotation" and status == "completed":
             assign_job(job, ids[checker], stage="validation", state="new")
             logger.info("Job #%s reviewed by %s -> QC by %s.", job.id, reviewer, checker)

@@ -218,6 +218,35 @@ class RoutingAndStatusTest(unittest.TestCase):
                 self.assertEqual(self.round_state["jobs"]["1"]["returned_by_machine"], 1)
                 self.assertEqual(self.round_state["jobs"]["1"]["returned_by_qc"], 0)
 
+    def test_guideline_breaks_send_the_job_back_to_the_reviewer(self) -> None:
+        def rect(x1, y1, x2, y2, label, frame=0):
+            return SimpleNamespace(type=Enum("rectangle"), rotation=0.0, frame=frame,
+                                   points=[x1, y1, x2, y2], label_id=label)
+        names = {1: "car", 2: "truck", 3: "pedestrian"}
+        shapes = [
+            rect(10, 10, 60, 40, 1), rect(11, 10, 60, 40, 1),        # duplicate car
+            rect(100, 100, 200, 160, 1), rect(102, 101, 200, 160, 2),  # one vehicle, car + truck
+            rect(300, 50, 304, 54, 3),                                 # 4x4 px dot: stray click
+            rect(500, 50, 503.7, 62.5, 3), rect(600, 50, 610, 53.8, 1),  # thin real objects (job 52)
+            rect(400, 100, 430, 160, 3), rect(410, 100, 440, 160, 3, frame=1),  # fine
+        ]
+        kinds = [i["message"].split("] ")[1].split(":")[0] for i in A.guideline_issues(shapes, names)]
+        self.assertEqual(sorted(kinds), ["duplicate_box", "one_vehicle_two_classes", "tiny_box"])
+        self.assertEqual(A.guideline_issues([rect(10, 10, 60, 40, 1), rect(70, 10, 120, 40, 1)], names), [])
+        # without label names (labels unknown), car + truck is not judged, the rest still is
+        self.assertEqual(len(A.guideline_issues(shapes, {})), 2)
+
+        job = fake_job(1, 0, 49, "annotation", "completed", "an", shapes=shapes)
+        job.get_labels = lambda: [SimpleNamespace(id=k, name=v) for k, v in names.items()]
+        self.client.tasks.retrieve.return_value.get_jobs.return_value = [job]
+        self.round_state["jobs"]["1"]["returned_by_machine"] = 0
+        with patch.object(A, "assign_job") as assign, patch.object(A, "create_issue") as issue:
+            self.assertTrue(A.reconcile_jobs(self.client, self.round_state, LOGGER))
+        self.assertEqual((assign.call_args.args[1], assign.call_args.kwargs),
+                         (1, {"stage": "annotation", "state": "rejected"}))
+        self.assertEqual(len(issue.call_args_list), 3)
+        self.assertEqual(self.round_state["jobs"]["1"]["returned_by_machine"], 1)
+
     def test_status_counts_per_job_and_person(self) -> None:
         job_rows, people = A.collect_status(self.client, {"rounds": {"0": self.round_state}})
         self.assertEqual([r["job_id"] for r in job_rows], [1, 2, 3, 4, 5, 6])
